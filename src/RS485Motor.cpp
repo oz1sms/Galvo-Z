@@ -7,6 +7,8 @@ RS485Motor::RS485Motor(int tx_pin, int rx_pin) {
     _rx_pin = (rx_pin >= 0) ? rx_pin : PIN_RS485_RX;
     _currentPosition = 0.0;
     _isHomed = false;
+    _hasEncoderBaseline = false;
+    _encoderZeroCounts = 0;
 }
 
 uint8_t RS485Motor::calcCRC(uint8_t* data, int len) {
@@ -69,6 +71,52 @@ bool RS485Motor::waitForMoveComplete(unsigned long timeoutMs) {
         delay(2);
     }
     return false;
+}
+
+// Reads 48-bit accumulated encoder position (Command 0x31) from MKS SERVO57D
+// Frame format: [FA] [ID] [31] [CRC] -> Response: [FB] [ID] [31] [6 bytes int48 MSB..LSB] [CRC]
+bool RS485Motor::readRawEncoderCounts(int64_t &countsOut) {
+    uint8_t cmd[4] = {0xFA, MKS_RS485_ID, 0x31, 0x00};
+    cmd[3] = calcCRC(cmd, 3);
+    sendPacket(cmd, 4);
+
+    uint8_t resp[10];
+    int idx = 0;
+    unsigned long start = millis();
+
+    while (millis() - start < 150 && idx < 10) {
+        while (Serial2.available() > 0 && idx < 10) {
+            uint8_t b = Serial2.read();
+            if (idx == 0 && b != 0xFB) {
+                continue; // Synchronize on response header 0xFB
+            }
+            resp[idx++] = b;
+        }
+        if (idx < 10) delay(1);
+    }
+
+    if (idx < 10 || resp[1] != MKS_RS485_ID || resp[2] != 0x31) {
+        return false;
+    }
+
+    if (calcCRC(resp, 9) != resp[9]) {
+        return false;
+    }
+
+    // Reconstruct 48-bit signed integer (big-endian) with sign extension to 64-bit
+    uint64_t raw = ((uint64_t)resp[3] << 40) |
+                   ((uint64_t)resp[4] << 32) |
+                   ((uint64_t)resp[5] << 24) |
+                   ((uint64_t)resp[6] << 16) |
+                   ((uint64_t)resp[7] << 8)  |
+                   ((uint64_t)resp[8]);
+
+    if (raw & 0x0000800000000000ULL) {
+        raw |= 0xFFFF000000000000ULL; // Sign-extend negative 48-bit value
+    }
+
+    countsOut = (int64_t)raw;
+    return true;
 }
 
 void RS485Motor::begin() {
@@ -253,6 +301,38 @@ float RS485Motor::getPosition() {
     return _currentPosition;
 }
 
+// Updates internal position AND anchors the hardware encoder offset to 'position'
 void RS485Motor::setCurrentPosition(float position) {
     _currentPosition = position;
+
+    int64_t currentCounts = 0;
+    if (readRawEncoderCounts(currentCounts)) {
+        double mmPerRev = MKS_MICROSTEP_PER_REV / STEPS_PER_MM;
+        double countsPerMM = MKS_ENCODER_CPR / mmPerRev;
+        _encoderZeroCounts = currentCounts - (int64_t)llround((double)position * countsPerMM);
+        _hasEncoderBaseline = true;
+    }
+}
+
+// Called on boot: reads live encoder from MKS SERVO57D, falls back to NVRAM 'fallbackZ'
+bool RS485Motor::syncPositionFromEncoder(float fallbackZ) {
+    int64_t currentCounts = 0;
+    if (!readRawEncoderCounts(currentCounts)) {
+        _currentPosition = fallbackZ;
+        return false;
+    }
+
+    double mmPerRev = MKS_MICROSTEP_PER_REV / STEPS_PER_MM;
+    double countsPerMM = MKS_ENCODER_CPR / mmPerRev;
+
+    if (!_hasEncoderBaseline) {
+        // First sync after ESP32 reboot: anchor encoder zero-point to saved NVRAM position
+        _encoderZeroCounts = currentCounts - (int64_t)llround((double)fallbackZ * countsPerMM);
+        _hasEncoderBaseline = true;
+        _currentPosition = fallbackZ;
+    } else {
+        _currentPosition = (float)((double)(currentCounts - _encoderZeroCounts) / countsPerMM);
+    }
+
+    return true;
 }

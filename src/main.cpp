@@ -13,7 +13,7 @@
 #define MOTOR_TYPE_RS485  2
 
 // #define ACTIVE_MOTOR MOTOR_TYPE_DUMMY
-// #define ACTIVE_MOTOR MOTOR_TYPE_ESD
+//#define ACTIVE_MOTOR MOTOR_TYPE_ESD
 #define ACTIVE_MOTOR MOTOR_TYPE_RS485
 
 // ==========================================
@@ -21,9 +21,14 @@
 #if ACTIVE_MOTOR == MOTOR_TYPE_DUMMY
   #include "DummyMotor.h"
   DummyMotor z_axis(0, 0);
+
 #elif ACTIVE_MOTOR == MOTOR_TYPE_ESD
+  #if ACTIVE_BOARD == BOARD_WEACT_CAN485
+    #error "MOTOR_TYPE_ESD is not supported on BOARD_WEACT_CAN485. Select BOARD_WROOM_DA or use MOTOR_TYPE_RS485."
+  #endif
   #include "ESDMotor.h"
   ESDMotor z_axis(PIN_ESD_EN, PIN_ESD_STEP, PIN_ESD_DIR);
+
 #elif ACTIVE_MOTOR == MOTOR_TYPE_RS485
   #include "RS485Motor.h"
   RS485Motor z_axis(PIN_RS485_TX, PIN_RS485_RX);
@@ -121,6 +126,7 @@ int selectedLens = 0;
 int selectedColorIndex = 0;
 float materialHeight = 0.0;
 int globalJogSpeed = 300; 
+float lastSavedZ = 0.0;
 
 // --- 3D Auto Engraving Setup Variables ---
 int engraveAutoHours = 0;
@@ -150,6 +156,15 @@ bool confirmSaveYes = true;
 bool isSystemCalibrated = false;
 int wizardLensIndex = 0;
 
+// Saves current Z position to NVRAM only if it actually changed (prevents flash wear)
+void saveLastZIfChanged() {
+    float currentZ = z_axis.getPosition();
+    if (fabs(currentZ - lastSavedZ) > 0.005f) {
+        lastSavedZ = currentZ;
+        nvram.putFloat("lastZ", lastSavedZ);
+    }
+}
+
 // Calculates the exact target Z height including material, lens focal length, and steel color offset
 float calculateTargetFocusZ() {
     float targetZ = materialHeight + lensFocusDistances[selectedLens] + colorOffsets[selectedColorIndex];
@@ -168,6 +183,7 @@ float calculateTargetFocusZ() {
 void moveWithWaitMessage(float targetHeightMM, int speed = 300, String line1 = "Please wait...", String line2 = "Motor is moving") {
     oled.showWaitScreen(line1, line2); 
     z_axis.moveAbsolute(targetHeightMM, speed);
+    saveLastZIfChanged();
 }
 
 void setup() {
@@ -181,6 +197,7 @@ void setup() {
   materialHeight = nvram.getFloat("matHeight", 0.0);
   globalJogSpeed = nvram.getInt("jogSpeed", 300);
   isSystemCalibrated = nvram.getBool("isCalibrated", false);
+  lastSavedZ = nvram.getFloat("lastZ", 0.0);
   
   // Load 3D Auto Settings
   engraveAutoHours = nvram.getInt("autoHours", 0);
@@ -222,6 +239,13 @@ void setup() {
   engravingTrigger.begin();
   oled.begin();
   z_axis.begin(); 
+
+  // Restore last known Z position from NVRAM (and sync from RS485 encoder if available)
+  z_axis.setCurrentPosition(lastSavedZ);
+  #if ACTIVE_MOTOR == MOTOR_TYPE_RS485
+    z_axis.syncPositionFromEncoder(lastSavedZ);
+    saveLastZIfChanged();
+  #endif
   
   bootTimer = millis(); 
 }
@@ -277,6 +301,7 @@ void loop() {
             z_axis.home(); 
             
             z_axis.setCurrentPosition(maxPhysicalHeight); 
+            saveLastZIfChanged();
             
             float targetFocusZ = calculateTargetFocusZ();
             moveWithWaitMessage(targetFocusZ, 200, "Homing complete", "Moving to focus");
@@ -350,6 +375,7 @@ void loop() {
       oled.showJogScreen(z_axis.getPosition());
       
       if (btnClicked) {
+          saveLastZIfChanged();
           currentState = STATE_3D_SELECT; 
       }
       break;
@@ -418,6 +444,7 @@ void loop() {
 
         if (elapsed >= autoTotalDurationMs) {
             z_axis.moveAbsolute(autoStartZ, 200); 
+            saveLastZIfChanged();
             currentState = STATE_MAIN_MENU; 
         } else {
             float progress = (float)elapsed / (float)autoTotalDurationMs;
@@ -432,6 +459,7 @@ void loop() {
             if (btnClicked) {
                 oled.showWaitScreen("ABORTED!", "Retracting Z-Axis");
                 z_axis.moveAbsolute(autoStartZ, 200); 
+                saveLastZIfChanged();
                 currentState = STATE_MAIN_MENU;
             }
         }
@@ -660,6 +688,7 @@ void loop() {
       }
       
       if (btnClicked) {
+          saveLastZIfChanged();
           if (confirmSaveYes) {
               // Subtract both material thickness and active color offset to store pure base focal length
               float newFocus = z_axis.getPosition() - materialHeight - colorOffsets[selectedColorIndex];
@@ -688,6 +717,7 @@ void loop() {
                   
                   z_axis.home();
                   z_axis.setCurrentPosition(maxPhysicalHeight);
+                  saveLastZIfChanged();
                   
                   float targetFocusZ = calculateTargetFocusZ();
                   moveWithWaitMessage(targetFocusZ, 200, "Homing complete", "Moving to focus");
@@ -714,6 +744,7 @@ void loop() {
           z_axis.home();
           
           z_axis.setCurrentPosition(maxPhysicalHeight); 
+          saveLastZIfChanged();
           
           currentState = STATE_WIZ_HEIGHT;
       }
@@ -730,6 +761,7 @@ void loop() {
       if (btnClicked) {
           nvram.putFloat("maxHeight", maxPhysicalHeight);
           z_axis.setCurrentPosition(maxPhysicalHeight);
+          saveLastZIfChanged();
           
           wizardLensIndex = 0; 
           currentState = STATE_WIZ_LENS_SELECT;
