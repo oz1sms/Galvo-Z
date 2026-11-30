@@ -9,6 +9,18 @@
 #define MKS_MICROSTEP_PER_REV 3200.0   // 200 full steps * 16 microsteps
 #define MKS_ENCODER_CPR 16384.0        // 0x4000 counts per revolution
 
+// MKS SERVO57D Configuration Defaults
+#define MKS_WORK_MODE_SR_VFOC 0x05
+#define MKS_SUBDIVISION_16    0x10
+#define MKS_HOME_TRIG_LOW     0x00     // Use 0x00 for NO switch to EGND
+#define MKS_HOME_TRIG_HIGH    0x01     // Use 0x01 for NC switch (wire-break safe)
+#define MKS_HOME_DIR_CW       0x00
+#define MKS_HOME_DIR_CCW      0x01
+
+#define MKS_DEFAULT_HOME_TRIG MKS_HOME_TRIG_LOW
+#define MKS_DEFAULT_HOME_DIR  MKS_HOME_DIR_CW
+#define MKS_DEFAULT_HOME_RPM  300
+
 class RS485Motor {
   private:
     int _tx_pin;
@@ -20,6 +32,7 @@ class RS485Motor {
 
     uint8_t calcCRC(uint8_t* data, int len);
     void sendPacket(uint8_t* data, int len);
+    bool sendConfigCommand(uint8_t* packet, int len, uint8_t expectedCmd);
     bool waitForMoveComplete(unsigned long timeoutMs = 15000);
     bool readRawEncoderCounts(int64_t &countsOut);
 
@@ -27,6 +40,7 @@ class RS485Motor {
     RS485Motor(int tx_pin = -1, int rx_pin = -1);
     void begin();
     void setEnable(bool enable);
+    bool configureMotor();
     bool calibrateMotor();
     void home();
     bool isHomed();

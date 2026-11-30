@@ -39,6 +39,36 @@ void RS485Motor::sendPacket(uint8_t* data, int len) {
     #endif
 }
 
+// Helper: sends a configuration packet and verifies MKS response [0xFB, ID, cmd, 0x01, CRC]
+bool RS485Motor::sendConfigCommand(uint8_t* packet, int len, uint8_t expectedCmd) {
+    sendPacket(packet, len);
+
+    unsigned long startTime = millis();
+    uint8_t rxBuf[8];
+    int idx = 0;
+
+    while (millis() - startTime < 500) {
+        while (Serial2.available() > 0) {
+            uint8_t b = Serial2.read();
+            if (idx == 0 && b != 0xFB) {
+                continue;
+            }
+            rxBuf[idx++] = b;
+
+            if (idx >= 5) {
+                if (rxBuf[1] == MKS_RS485_ID && rxBuf[2] == expectedCmd) {
+                    if (calcCRC(rxBuf, 4) == rxBuf[4]) {
+                        return (rxBuf[3] == 0x01); // 0x01 = Config success
+                    }
+                }
+                idx = 0;
+            }
+        }
+        delay(2);
+    }
+    return false;
+}
+
 bool RS485Motor::waitForMoveComplete(unsigned long timeoutMs) {
     unsigned long startTime = millis();
     uint8_t rxBuf[8];
@@ -143,6 +173,40 @@ void RS485Motor::setEnable(bool enable) {
     delay(20);
 }
 
+// Writes Work Mode (SR_vFOC), Microstep (16), and Home/EndLimit parameters to MKS SERVO57D
+bool RS485Motor::configureMotor() {
+    // 1. Set Work Mode = SR_vFOC (0x05) -> [FA, ID, 82, 05, CRC]
+    uint8_t modePkt[5] = {0xFA, MKS_RS485_ID, 0x82, MKS_WORK_MODE_SR_VFOC, 0x00};
+    modePkt[4] = calcCRC(modePkt, 4);
+    if (!sendConfigCommand(modePkt, 5, 0x82)) return false;
+    delay(30);
+
+    // 2. Set Subdivision = 16 microsteps (0x10) -> [FA, ID, 84, 10, CRC]
+    uint8_t stepPkt[5] = {0xFA, MKS_RS485_ID, 0x84, MKS_SUBDIVISION_16, 0x00};
+    stepPkt[4] = calcCRC(stepPkt, 4);
+    if (!sendConfigCommand(stepPkt, 5, 0x84)) return false;
+    delay(30);
+
+    // 3. Set Home & EndLimit Parameters (0x90) -> [FA, ID, 90, Trig, Dir, SpdH, SpdL, EndLimit, CRC]
+    uint16_t homeSpeed = MKS_DEFAULT_HOME_RPM;
+    uint8_t homePkt[9] = {
+        0xFA,
+        MKS_RS485_ID,
+        0x90,
+        MKS_DEFAULT_HOME_TRIG,
+        MKS_DEFAULT_HOME_DIR,
+        (uint8_t)((homeSpeed >> 8) & 0xFF),
+        (uint8_t)(homeSpeed & 0xFF),
+        0x01, // 0x01 = Enable hardware end-limit protection
+        0x00
+    };
+    homePkt[8] = calcCRC(homePkt, 8);
+    if (!sendConfigCommand(homePkt, 9, 0x90)) return false;
+    delay(30);
+
+    return true;
+}
+
 bool RS485Motor::calibrateMotor() {
     uint8_t packet[5];
     packet[0] = 0xFA;
@@ -233,64 +297,54 @@ void RS485Motor::emergencyStop() {
 }
 
 void RS485Motor::home() {
-    pinMode(PIN_LIMIT_TOP, INPUT_PULLUP);
+    uint8_t packet[4];
+    packet[0] = 0xFA;
+    packet[1] = MKS_RS485_ID;
+    packet[2] = 0x91; // Built-in Go Home command using IN_1 on MKS SERVO57D
+    packet[3] = calcCRC(packet, 3);
 
-    // 1. SAFETY: Back off if limit switch is already triggered
-    int safetyCounter = 0;
-    while (digitalRead(PIN_LIMIT_TOP) == LOW) {
-        delay(5); // Debounce
-        if (digitalRead(PIN_LIMIT_TOP) == HIGH) break;
+    sendPacket(packet, 4);
 
-        moveRelative(-5.0, 300);
-        delay(100);
-        safetyCounter++;
-        if (safetyCounter > 10) {
-            return;
-        }
-    }
+    // Wait up to 60 seconds for MKS SERVO57D to complete its built-in homing sequence
+    unsigned long startTime = millis();
+    uint8_t rxBuf[8];
+    int idx = 0;
 
-    // 2. FAST SEARCH (Speed: 600 RPM)
-    unsigned long timeoutTimer = millis();
-    bool hitLimit1 = false;
-    while (millis() - timeoutTimer < 60000) {
-        if (digitalRead(PIN_LIMIT_TOP) == LOW) {
-            delay(5); // Debounce
-            if (digitalRead(PIN_LIMIT_TOP) == LOW) {
-                hitLimit1 = true;
-                break;
+    while (millis() - startTime < 60000) {
+        while (Serial2.available() > 0) {
+            uint8_t b = Serial2.read();
+
+            if (idx == 0 && b != 0xFB) {
+                continue;
+            }
+
+            rxBuf[idx++] = b;
+
+            // MKS 0x91 response frame: [0xFB, ID, 0x91, status, CRC]
+            if (idx >= 5) {
+                if (rxBuf[1] == MKS_RS485_ID && rxBuf[2] == 0x91) {
+                    if (calcCRC(rxBuf, 4) == rxBuf[4]) {
+                        uint8_t status = rxBuf[3];
+                        if (status == 0x02) {
+                            // Homing succeeded: MKS motor zeroed its internal axis
+                            _currentPosition = 0.0;
+                            _isHomed = true;
+                            return;
+                        } else if (status == 0x00) {
+                            // Homing failed
+                            _isHomed = false;
+                            return;
+                        }
+                        // Status 0x01 = homing started/in progress; keep waiting
+                    }
+                }
+                idx = 0;
             }
         }
-        moveRelative(0.5, 600);
+        delay(2);
     }
 
-    if (!hitLimit1) {
-        return;
-    }
-
-    // 3. BACK-OFF: Move slightly away from the switch
-    moveRelative(-3.0, 300);
-    delay(200);
-
-    // 4. SLOW AND PRECISE SEARCH (Speed: 100 RPM)
-    timeoutTimer = millis();
-    bool hitLimit2 = false;
-    while (millis() - timeoutTimer < 5000) {
-        if (digitalRead(PIN_LIMIT_TOP) == LOW) {
-            delay(5); // Debounce
-            if (digitalRead(PIN_LIMIT_TOP) == LOW) {
-                hitLimit2 = true;
-                break;
-            }
-        }
-        moveRelative(0.1, 100);
-    }
-
-    // 5. ZERO AND MOVE TO REST POSITION
-    if (hitLimit2) {
-        _currentPosition = 0.0;
-        _isHomed = true;
-        moveRelative(-2.0, 300);
-    }
+    _isHomed = false;
 }
 
 bool RS485Motor::isHomed() {

@@ -53,15 +53,16 @@ const char* menuItems[MENU_ITEMS_COUNT] = {
 };
 
 #if (ACTIVE_MOTOR == MOTOR_TYPE_RS485)
-  const int SETUP_MENU_COUNT = 7;
+  const int SETUP_MENU_COUNT = 8;
   const char* setupMenuItems[SETUP_MENU_COUNT] = {
     "1. Calibrate Max H",
     "2. Edit Lens Focus",
     "3. Edit Color Offsets",
     "4. Run Setup Wizard",
     "5. Calibrate Focus",
-    "6. Calibrate Motor",
-    "7. Back / Exit"
+    "6. Configure Motor",
+    "7. Calibrate Motor",
+    "8. Back / Exit"
   };
 #else
   const int SETUP_MENU_COUNT = 6;
@@ -106,6 +107,7 @@ enum SystemState {
   STATE_EDIT_COLOR,
   STATE_CALIBRATE_FOCUS,
   STATE_CONFIRM_FOCUS,
+  STATE_CONFIRM_CONFIG_MOTOR,
   STATE_CONFIRM_CALIB_MOTOR,
   STATE_WIZ_WELCOME,
   STATE_WIZ_HEIGHT,
@@ -556,10 +558,14 @@ void loop() {
 
       #if (ACTIVE_MOTOR == MOTOR_TYPE_RS485)
         if (setupMenuIndex == 5) {
+            confirmSaveYes = false; // Default to NO to avoid accidental flash writes
+            currentState = STATE_CONFIRM_CONFIG_MOTOR;
+        }
+        if (setupMenuIndex == 6) {
             confirmSaveYes = false; // Default to NO for safety
             currentState = STATE_CONFIRM_CALIB_MOTOR;
         }
-        if (setupMenuIndex == 6) currentState = STATE_MAIN_MENU;
+        if (setupMenuIndex == 7) currentState = STATE_MAIN_MENU;
       #else
         if (setupMenuIndex == 5) currentState = STATE_MAIN_MENU;
       #endif
@@ -701,6 +707,40 @@ void loop() {
       break;
 
     #if (ACTIVE_MOTOR == MOTOR_TYPE_RS485)
+   
+case STATE_CONFIRM_CONFIG_MOTOR:
+      if (rotatedRight || rotatedLeft) confirmSaveYes = !confirmSaveYes;
+
+      oled.showConfirmMenu("Configure Motor?", confirmSaveYes);
+
+      if (btnClicked) {
+          if (confirmSaveYes) {
+              oled.showWaitScreen("Configuring Motor", "Writing RS485 params");
+              bool ok = z_axis.configureMotor();
+
+              if (ok) {
+                  oled.showWaitScreen("Motor Configured!", "SR_vFOC / 16u / Home");
+                  delay(3000);
+
+                  oled.showWaitScreen("Homing Galvo Z...", "Moving to top limit");
+                  z_axis.home();
+                  z_axis.setCurrentPosition(maxPhysicalHeight);
+                  saveLastZIfChanged();
+
+                  float targetFocusZ = calculateTargetFocusZ();
+                  moveWithWaitMessage(targetFocusZ, 200, "Homing complete", "Moving to focus");
+                  currentState = STATE_MAIN_MENU;
+              } else {
+                  oled.showWaitScreen("No Motor Reply!", "Set 38400bps ID:01");
+                  delay(3500);
+                  currentState = STATE_SETUP_MENU;
+              }
+          } else {
+              currentState = STATE_SETUP_MENU;
+          }
+      }
+      break;
+
     case STATE_CONFIRM_CALIB_MOTOR:
       if (rotatedRight || rotatedLeft) confirmSaveYes = !confirmSaveYes;
 
@@ -740,6 +780,15 @@ void loop() {
     case STATE_WIZ_WELCOME:
       oled.showWizardWelcome();
       if (btnClicked) {
+          #if (ACTIVE_MOTOR == MOTOR_TYPE_RS485)
+            oled.showWaitScreen("Configuring Motor", "Writing RS485 params");
+            if (!z_axis.configureMotor()) {
+                oled.showWaitScreen("No Motor Reply!", "Set 38400bps ID:01");
+                delay(3500);
+                break; // Stay on Welcome screen so user can retry after setting baud/ID
+            }
+          #endif
+
           oled.showWaitScreen("Homing Galvo Z...", "Moving to top limit"); 
           z_axis.home();
           

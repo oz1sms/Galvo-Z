@@ -8,10 +8,13 @@ An ESP32-based motorized Z-axis and autofocus control system engineered for Galv
 
 - **Multi-Board PlatformIO Environments:** Pre-configured build targets for both standard **38-pin ESP32 WROOM DA DevKits** (default) and the **WeAct Studio CAN485 DevBoard V1**, selectable directly from the VS Code / PlatformIO environment switcher.
 - **Multi-Driver Motor Architecture:** Compile-time switching (`#define ACTIVE_MOTOR`) between **RS485**, standard **STEP/DIR (ESD)**, and a **Dummy** simulation driver for offline UI testing without hardware.
-- **Closed-Loop MKS SERVO57D Support:** Native binary protocol implementation for MKS SERVO57D closed-loop stepper motors over RS485 (`0xFD` relative move with completion feedback, `0x31` 48-bit accumulated encoder readout, `0xF3` enable, `0xF7` emergency stop, and `0x80` magnetic encoder calibration).
+- **Closed-Loop MKS SERVO57D Support:** Native binary protocol implementation for MKS SERVO57D closed-loop stepper motors over RS485 (`0xFD` relative move with completion feedback, `0x31` 48-bit accumulated encoder readout, `0x90` home/limit configuration, `0x91` native Go Home, `0xF3` enable, `0xF7` emergency stop, and `0x80` magnetic encoder calibration).
+- **One-Click RS485 Motor Configuration:** Built-in `Configure Motor` routine (also executed automatically at the start of the Setup Wizard) writes `SR_vFOC` work mode (`0x82`), `16` microsteps (`0x84`), and homing/end-limit parameters (`0x90`) directly to the MKS SERVO57D over RS485, followed by automatic Z-axis homing.
 - **Persistent Z-Axis Position (NVRAM + Encoder Sync):** Automatically saves the current Z-height in ESP32 NVRAM (`lastZ`) whenever motion completes, restores it across full power cycles, and anchors the MKS SERVO57D 48-bit encoder baseline at boot.
 - **Isolated LightBurn Pedal & Auto-Start Trigger:** Non-blocking software-debounced push-button pedal input (`PIN_PEDAL_BTN`) and galvanically isolated relay trigger output (`PIN_LASER_RELAY`) for manual LightBurn triggering and single-shot automatic start during 3D engraving runs.
-- **Two-Stage Precision Homing:** High-speed approach followed by back-off and low-speed precision latching against the top optical/mechanical limit switch (`PIN_LIMIT_TOP`), automatically establishing absolute Z-coordinates (`maxPhysicalHeight`).
+- **Dual-Mode Precision Homing:**
+  - **RS485 Mode:** Uses the MKS SERVO57D's built-in `0x91` Go Home sequence with the top limit switch wired directly to the motor's opto-isolated `IN_1` input.
+  - **ESD Step/Dir Mode:** Two-stage precision homing (high-speed approach, back-off, and low-speed latch) using `PIN_LIMIT_TOP` (`GPIO 27`).
 - **Multi-Lens Management & Bitmask Filtering:** Supports up to 6 F-Theta lenses (`70x70`, `110x110`, `150x150`, `200x200`, `220x220`, `300x300`). Users select their installed lenses during the Setup Wizard, dynamically filtering selection and calibration menus.
 - **Automatic Focus Calculation:** Real-time calculation of target Z-height with built-in physical crash protection:
   $$Z_{\text{target}} = H_{\text{material}} + F_{\text{lens}} + \Delta Z_{\text{color}}$$
@@ -44,7 +47,7 @@ The default build target is `esp32_wroom_da` (`ACTIVE_BOARD=0`). You can switch 
 | **EC11 Rotary Encoder** | Encoder A | `GPIO 32` | Hardware Interrupt (`INPUT_PULLUP`) |
 | | Encoder B | `GPIO 33` | Hardware Interrupt (`INPUT_PULLUP`) |
 | | Push Button | `GPIO 25` | Debounced (`INPUT_PULLUP`) |
-| **Limit Switch** | Top Endstop | `GPIO 27` | Active `LOW` (`PIN_LIMIT_TOP`) |
+| **Limit Switch (ESD Mode)** | Top Endstop | `GPIO 27` | Active `LOW` (`PIN_LIMIT_TOP` — used in `ESD` mode; `RS485` mode wires switch to MKS `IN_1`) |
 | **RS485 Interface** | TX (`Serial2`) | `GPIO 16` | Connects to RS485 transceiver DI/TX |
 | | RX (`Serial2`) | `GPIO 17` | Connects to RS485 transceiver RO/RX |
 | **Step/Dir (ESD Mode)** | Enable (`EN`) | `GPIO 14` | Active `LOW` |
@@ -64,7 +67,7 @@ The default build target is `esp32_wroom_da` (`ACTIVE_BOARD=0`). You can switch 
 | **EC11 Rotary Encoder** | Encoder A | `GPIO 32` | FPC pin 8 (`INPUT_PULLUP`) |
 | | Encoder B | `GPIO 33` | FPC pin 9 (`INPUT_PULLUP`) |
 | | Push Button | `GPIO 25` | FPC pin 10 (`INPUT_PULLUP`) |
-| **Limit Switch** | Top Endstop | `GPIO 23` | FPC pin 13 (`PIN_LIMIT_TOP`) |
+| **Limit Switch (Fallback)** | Top Endstop | `GPIO 23` | FPC pin 13 (`PIN_LIMIT_TOP` — `RS485` mode uses MKS `IN_1`) |
 | **RS485 Interface** | TX (`Serial2`) | `GPIO 22` | Wired to onboard RS485 transceiver (`DI`) |
 | | RX (`Serial2`) | `GPIO 21` | Wired to onboard RS485 transceiver (`RO`) |
 | | Flow Control | `GPIO 17` | Wired to onboard RS485 transceiver (`DE/RE`) |
@@ -76,7 +79,7 @@ The default build target is `esp32_wroom_da` (`ACTIVE_BOARD=0`). You can switch 
 
 ---
 
-## Software Setup & Configuration
+## Software & Motor Setup
 
 ### 1. PlatformIO Build Environments (`platformio.ini`)
 This project is built with **PlatformIO** (Arduino framework for `espressif32`) and defaults to **`esp32_wroom_da`**:
@@ -118,13 +121,22 @@ Open `src/main.cpp` and select your hardware interface by uncommenting the corre
 #define ACTIVE_MOTOR MOTOR_TYPE_RS485
 ```
 
-### 3. MKS SERVO57D Motor Configuration
-Configure your MKS SERVO57D motor (via its onboard display or MKS configuration utility) to match the firmware parameters:
-- **Slave ID:** `0x01`
+### 3. MKS SERVO57D Wiring & Configuration (RS485 Mode)
+Before running the Setup Wizard or `Configure Motor`, verify the basic RS485 communication parameters on your MKS SERVO57D (via its onboard OLED menu or *MKS ServoD Control*):
+- **Slave ID:** `01` (`0x01`)
 - **RS485 Baud Rate:** `38400` bps (`MKS_RS485_BAUD`)
-- **Subdivision (Microsteps):** `16` (`3200` pulses/rev)
-- **Leadscrew Pitch:** `8.0` mm/rev (`STEPS_PER_MM = 400.0` in `RS485Motor.h` / `ESDMotor.h`)
-- **Work Mode:** `SR_vFOC` (Serial closed-loop FOC mode)
+
+*(If the motor does not respond during configuration, the OLED will display `"No Motor Reply! / Set 38400bps ID:01"`).*
+
+#### Top Endstop Wiring on MKS SERVO57D (8+8 Screw Terminal Version)
+- Jumper **`V+`** (12V–24V) to **`EVCC`**, and **`GND`** to **`EGND`** on the left terminal block to power the opto-isolated I/O stage.
+- Connect the top mechanical limit switch between **`EGND`** (`COM`) and **`IN_1`** (`NO` for `HmTrig = Low`, or `NC` for `HmTrig = High` wire-break protection).
+
+#### Automated Motor Parameters (`Configure Motor` / Setup Wizard)
+Running **Setup -> Configure Motor** (or starting the **Setup Wizard**) automatically writes the following settings to the MKS SERVO57D over RS485 and immediately runs a homing cycle:
+- **Work Mode (`0x82`):** `SR_vFOC` (`0x05`, Serial closed-loop FOC mode)
+- **Subdivision (`0x84`):** `16` microsteps (`3200` pulses/rev = `400.0` steps/mm on an `8.0` mm leadscrew)
+- **Home & End-Limit (`0x90`):** `HmTrig = Low`, `HmDir = CW`, `HmSpeed = 300 RPM`, `EndLimit = Enable`
 
 ---
 
@@ -132,7 +144,7 @@ Configure your MKS SERVO57D motor (via its onboard display or MKS configuration 
 
 ### First-Boot Setup Wizard
 On initial boot (or via **Setup -> Run Setup Wizard**), the controller guides you through:
-1. **Auto-Homing:** Finds the top Z-axis limit switch.
+1. **Motor Configuration & Auto-Homing:** In RS485 mode, writes motor parameters (`SR_vFOC`, `16` microsteps, home/limit settings) and runs `0x91` homing to the top limit switch.
 2. **Max Physical Height (`Max H`):** Enter the measured distance (`mm`) from the top limit position down to the laser bed.
 3. **Active Lens Selection:** Toggle `[X]` on the F-Theta lenses you own.
 4. **Focal Distance Entry:** Set the base focal distance (`mm`) for each enabled lens.
@@ -144,15 +156,16 @@ On initial boot (or via **Setup -> Run Setup Wizard**), the controller guides yo
   - *Auto mode:* Configure engraving duration (`Hours / Min / Sec`) and Z-descent depth (`mm`), send a single start pulse to LightBurn, and run automated deep-relief Z-descent.
 - **3. Steel Colors:** Select defocus offset (`Off`, `1`, `2`, `3`, `4`) and immediately apply the Z-offset.
 - **4. Select Lens:** Switch between your enabled F-Theta lenses and move directly to the new focal height.
-- **5. Home z-axis:** Execute the two-stage homing sequence and move to the active lens focal height.
+- **5. Home z-axis:** Execute the Z-axis homing sequence (`0x91` via MKS `IN_1` in RS485 mode, or `PIN_LIMIT_TOP` in ESD mode) and move to the active lens focal height.
 - **6. Setup / Calibrate:**
   - *1. Calibrate Max H:* Adjust maximum Z travel height (`mm`).
   - *2. Edit Lens Focus:* Fine-tune saved focal distances for active lenses.
   - *3. Edit Color Offsets:* Configure defocus offsets (`-10.0 mm` to `+10.0 mm`) for steel color presets `1`–`4`.
   - *4. Run Setup Wizard:* Re-run the initial configuration wizard.
   - *5. Calibrate Focus:* Live-jog the Z-axis to find optimal focus on a test piece and save the resulting base focal length to the active lens (automatically subtracting current material height and color offset).
-  - *6. Calibrate Motor:* *(RS485 builds only)* Runs the MKS SERVO57D 360° magnetic encoder calibration (`0x80`) after a `YES/NO` confirmation, followed by automatic Z-axis homing.
-  - *7. Back / Exit:* Return to the main menu.
+  - *6. Configure Motor:* *(RS485 builds only)* Writes `SR_vFOC`, `16` microsteps, and `0x90` homing/end-limit settings to the MKS SERVO57D after a `YES/NO` confirmation, followed by automatic Z-axis homing.
+  - *7. Calibrate Motor:* *(RS485 builds only)* Runs the MKS SERVO57D 360° magnetic encoder calibration (`0x80`) after a `YES/NO` confirmation, followed by automatic Z-axis homing.
+  - *8. Back / Exit:* Return to the main menu.
 
 ---
 
@@ -164,7 +177,7 @@ On initial boot (or via **Setup -> Run Setup Wizard**), the controller guides yo
 │   ├── Display.h            # U8g2 OLED UI declarations
 │   ├── Encoder.h            # Interrupt-driven quadrature encoder declarations
 │   ├── EngravingTrigger.h   # Debounced pedal input & isolated relay trigger
-│   ├── RS485Motor.h         # MKS SERVO57D RS485 protocol & 48-bit encoder sync
+│   ├── RS485Motor.h         # MKS SERVO57D RS485 protocol, config & 48-bit encoder sync
 │   ├── ESDMotor.h           # Standard Step/Dir stepper driver
 │   └── DummyMotor.h         # Virtual motor driver for offline UI testing
 ├── src/
@@ -172,7 +185,7 @@ On initial boot (or via **Setup -> Run Setup Wizard**), the controller guides yo
 │   ├── Display.cpp          # OLED screen rendering routines
 │   ├── Encoder.cpp          # Quadrature state-machine ISR and button debouncing
 │   ├── EngravingTrigger.cpp # Non-blocking pedal debounce & single-shot relay pulse
-│   ├── RS485Motor.cpp       # RS485 framing, 0x31 encoder readout, polling, and homing
+│   ├── RS485Motor.cpp       # RS485 framing, 0x90 config, 0x91 homing, 0x31 encoder readout
 │   ├── ESDMotor.cpp         # Step pulse generation and homing
 │   └── DummyMotor.cpp       # Simulated movement implementation
 ├── platformio.ini           # PlatformIO build environments & dependencies
