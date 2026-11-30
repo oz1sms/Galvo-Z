@@ -741,7 +741,7 @@ case STATE_CONFIRM_CONFIG_MOTOR:
       }
       break;
 
-    case STATE_CONFIRM_CALIB_MOTOR:
+case STATE_CONFIRM_CALIB_MOTOR:
       if (rotatedRight || rotatedLeft) confirmSaveYes = !confirmSaveYes;
 
       oled.showConfirmMenu("Calibrate Motor?", confirmSaveYes);
@@ -752,9 +752,11 @@ case STATE_CONFIRM_CONFIG_MOTOR:
               bool ok = z_axis.calibrateMotor();
               
               if (ok) {
-                  oled.showWaitScreen("Calibration OK!", "Homing Galvo Z...");
-                  delay(1000);
-                  
+                  oled.showWaitScreen("Calibration OK!", "Preparing Z-axis...");
+                  delay(2500);
+
+                  z_axis.setEnable(true);
+                  oled.showWaitScreen("Homing Galvo Z...", "Moving to top limit");
                   z_axis.home();
                   z_axis.setCurrentPosition(maxPhysicalHeight);
                   saveLastZIfChanged();

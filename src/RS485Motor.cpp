@@ -235,13 +235,17 @@ bool RS485Motor::calibrateMotor() {
             // MKS 0x80 response frame: [0xFB, ID, 0x80, status, CRC]
             if (idx >= 5) {
                 if (rxBuf[1] == MKS_RS485_ID && rxBuf[2] == 0x80) {
-                    uint8_t status = rxBuf[3];
-                    if (status == 0x01) {
-                        return true;  // Calibration succeeded
-                    } else if (status == 0x02) {
-                        return false; // Calibration failed
+                    if (calcCRC(rxBuf, 4) == rxBuf[4]) {
+                        uint8_t status = rxBuf[3];
+                        if (status == 0x01) {
+                            // Give MKS SERVO57D time to finish writing calibration table to flash
+                            delay(500);
+                            return true;
+                        } else if (status == 0x02) {
+                            return false;
+                        }
+                        // Status 0x00 = calibration started; continue waiting for final status
                     }
-                    // Status 0x00 = calibration started; continue waiting for final status
                 }
                 idx = 0;
             }
