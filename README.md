@@ -128,9 +128,10 @@ Before running the Setup Wizard or `Configure Motor`, verify the basic RS485 com
 
 *(If the motor does not respond during configuration, the OLED will display `"No Motor Reply! / Set 38400bps ID:01"`).*
 
-#### Top Endstop Wiring on MKS SERVO57D (8+8 Screw Terminal Version)
+#### Top & Optional Bottom Endstop Wiring on MKS SERVO57D (8+8 Screw Terminal Version)
 - Set **DIP switches 2 and 3 to `ON`** on the back of the MKS SERVO57D to supply internal isolated **+5V** and **GND** directly to `EVCC` and `EGND` (do **not** connect external 24V jumpers to `EVCC` when DIP 2 & 3 are `ON`).
 - Connect the top mechanical limit switch directly between **`EGND`** (`COM`) and **`IN_1`** (`NO` for `HmTrig = Low`, or `NC` for `HmTrig = High` wire-break protection).
+- **Optional Bottom Hard-Limit (`IN_2`):** Because `Configure Motor` enables hardware end-limit protection (`EndLimit = Enable`), you can wire a secondary bottom safety switch (~5 mm below the lowest focal point) between **`EGND`** and **`IN_2`** using the same trigger polarity (`NO`/`NC`) as `IN_1` — the motor will automatically stop downward travel if triggered, with no extra firmware setup required.
 
 #### Automated Motor Parameters (`Configure Motor` / Setup Wizard)
 Running **Setup -> Configure Motor** (or starting the **Setup Wizard**) automatically writes the following settings to the MKS SERVO57D over RS485 and immediately runs a homing cycle:
