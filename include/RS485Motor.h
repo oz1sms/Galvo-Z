@@ -48,6 +48,8 @@ class RS485Motor {
     bool calibrateMotor();
     void home();
     bool isHomed();
+    bool isStalled();
+    bool releaseProtection();
     void moveRelative(float distance, int speed);
     void moveAbsolute(float distance, int speed);
     void emergencyStop();

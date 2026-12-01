@@ -33,6 +33,7 @@ class Display {
     void showMaterialHeightMenu(float height);
     void showConfirmMenu(String title, bool isYesSelected);
     void showWaitScreen(String line1, String line2);
+    void showMotorConfigSummary();
 
     // 3D Deep Engraving Screens
     void show3DSetupMenu(int step, int hours, int mins, int secs, float depth);

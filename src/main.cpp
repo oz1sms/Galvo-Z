@@ -188,6 +188,34 @@ void moveWithWaitMessage(float targetHeightMM, int speed = 300, String line1 = "
     saveLastZIfChanged();
 }
 
+// Runs Z-axis homing with stall detection and automatic protection recovery (RS485)
+bool performSafeHome() {
+    oled.showWaitScreen("Homing Galvo Z...", "Moving to top limit");
+    z_axis.home();
+
+    if (z_axis.isHomed()) {
+        z_axis.setCurrentPosition(maxPhysicalHeight);
+        saveLastZIfChanged();
+        return true;
+    }
+
+    #if ACTIVE_MOTOR == MOTOR_TYPE_RS485
+      if (z_axis.isStalled()) {
+          oled.showWaitScreen("MOTOR STALLED!", "Clearing protection");
+          delay(2500);
+          z_axis.releaseProtection();
+      } else {
+          oled.showWaitScreen("Homing Failed!", "Check limit & motor");
+          delay(2500);
+      }
+    #else
+      oled.showWaitScreen("Homing Failed!", "Check top limit");
+      delay(2500);
+    #endif
+
+    return false;
+}
+
 void setup() {
   Serial.begin(115200);
   
@@ -299,14 +327,10 @@ void loop() {
         if (menuIndex == 2) currentState = STATE_COLOR_MENU;
         if (menuIndex == 3) currentState = STATE_LENS_MENU;
         if (menuIndex == 4) {
-            oled.showWaitScreen("Homing Galvo Z...", "Moving to top limit");
-            z_axis.home(); 
-            
-            z_axis.setCurrentPosition(maxPhysicalHeight); 
-            saveLastZIfChanged();
-            
-            float targetFocusZ = calculateTargetFocusZ();
-            moveWithWaitMessage(targetFocusZ, 200, "Homing complete", "Moving to focus");
+            if (performSafeHome()) {
+                float targetFocusZ = calculateTargetFocusZ();
+                moveWithWaitMessage(targetFocusZ, 200, "Homing complete", "Moving to focus");
+            }
             currentState = STATE_MAIN_MENU;
         }
         if (menuIndex == 5) currentState = STATE_SETUP_MENU; 
@@ -707,8 +731,7 @@ void loop() {
       break;
 
     #if (ACTIVE_MOTOR == MOTOR_TYPE_RS485)
-   
-case STATE_CONFIRM_CONFIG_MOTOR:
+    case STATE_CONFIRM_CONFIG_MOTOR:
       if (rotatedRight || rotatedLeft) confirmSaveYes = !confirmSaveYes;
 
       oled.showConfirmMenu("Configure Motor?", confirmSaveYes);
@@ -719,17 +742,16 @@ case STATE_CONFIRM_CONFIG_MOTOR:
               bool ok = z_axis.configureMotor();
 
               if (ok) {
-                  oled.showWaitScreen("Motor Configured!", "SR_vFOC / 16u / Home");
-                  delay(3000);
+                oled.showMotorConfigSummary();
+                delay(10000);
 
-                  oled.showWaitScreen("Homing Galvo Z...", "Moving to top limit");
-                  z_axis.home();
-                  z_axis.setCurrentPosition(maxPhysicalHeight);
-                  saveLastZIfChanged();
-
-                  float targetFocusZ = calculateTargetFocusZ();
-                  moveWithWaitMessage(targetFocusZ, 200, "Homing complete", "Moving to focus");
-                  currentState = STATE_MAIN_MENU;
+                  if (performSafeHome()) {
+                      float targetFocusZ = calculateTargetFocusZ();
+                      moveWithWaitMessage(targetFocusZ, 200, "Homing complete", "Moving to focus");
+                      currentState = STATE_MAIN_MENU;
+                  } else {
+                      currentState = STATE_SETUP_MENU;
+                  }
               } else {
                   oled.showWaitScreen("No Motor Reply!", "Set 38400bps ID:01");
                   delay(3500);
@@ -741,7 +763,7 @@ case STATE_CONFIRM_CONFIG_MOTOR:
       }
       break;
 
-case STATE_CONFIRM_CALIB_MOTOR:
+    case STATE_CONFIRM_CALIB_MOTOR:
       if (rotatedRight || rotatedLeft) confirmSaveYes = !confirmSaveYes;
 
       oled.showConfirmMenu("Calibrate Motor?", confirmSaveYes);
@@ -756,14 +778,13 @@ case STATE_CONFIRM_CALIB_MOTOR:
                   delay(2500);
 
                   z_axis.setEnable(true);
-                  oled.showWaitScreen("Homing Galvo Z...", "Moving to top limit");
-                  z_axis.home();
-                  z_axis.setCurrentPosition(maxPhysicalHeight);
-                  saveLastZIfChanged();
-                  
-                  float targetFocusZ = calculateTargetFocusZ();
-                  moveWithWaitMessage(targetFocusZ, 200, "Homing complete", "Moving to focus");
-                  currentState = STATE_MAIN_MENU;
+                  if (performSafeHome()) {
+                      float targetFocusZ = calculateTargetFocusZ();
+                      moveWithWaitMessage(targetFocusZ, 200, "Homing complete", "Moving to focus");
+                      currentState = STATE_MAIN_MENU;
+                  } else {
+                      currentState = STATE_SETUP_MENU;
+                  }
               } else {
                   oled.showWaitScreen("Calibration Failed!", "Check motor & retry");
                   delay(2500);
@@ -784,20 +805,18 @@ case STATE_CONFIRM_CALIB_MOTOR:
       if (btnClicked) {
           #if (ACTIVE_MOTOR == MOTOR_TYPE_RS485)
             oled.showWaitScreen("Configuring Motor", "Writing RS485 params");
+
             if (!z_axis.configureMotor()) {
                 oled.showWaitScreen("No Motor Reply!", "Set 38400bps ID:01");
-                delay(3500);
+                delay(10000);
                 break; // Stay on Welcome screen so user can retry after setting baud/ID
             }
           #endif
 
-          oled.showWaitScreen("Homing Galvo Z...", "Moving to top limit"); 
-          z_axis.home();
-          
-          z_axis.setCurrentPosition(maxPhysicalHeight); 
-          saveLastZIfChanged();
-          
-          currentState = STATE_WIZ_HEIGHT;
+          if (performSafeHome()) {
+              currentState = STATE_WIZ_HEIGHT;
+          }
+          // If homing failed/stalled, stay on Welcome screen so user can clear obstruction & retry
       }
       break;
 

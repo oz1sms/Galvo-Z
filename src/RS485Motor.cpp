@@ -71,10 +71,29 @@ bool RS485Motor::sendConfigCommand(uint8_t* packet, int len, uint8_t expectedCmd
 
 bool RS485Motor::waitForMoveComplete(unsigned long timeoutMs) {
     unsigned long startTime = millis();
+    unsigned long lastPollTime = millis();
     uint8_t rxBuf[8];
     int idx = 0;
 
     while (millis() - startTime < timeoutMs) {
+        // Poll Locked-Rotor Protection status (0x3E) every 400 ms without flushing RX
+        if (millis() - lastPollTime >= 400 && idx == 0 && Serial2.available() == 0) {
+            lastPollTime = millis();
+            uint8_t pollCmd[4] = {0xFA, MKS_RS485_ID, 0x3E, 0x00};
+            pollCmd[3] = calcCRC(pollCmd, 3);
+
+            #ifdef PIN_RS485_DE
+              digitalWrite(PIN_RS485_DE, HIGH);
+              delayMicroseconds(50);
+            #endif
+            Serial2.write(pollCmd, 4);
+            Serial2.flush();
+            #ifdef PIN_RS485_DE
+              delayMicroseconds(50);
+              digitalWrite(PIN_RS485_DE, LOW);
+            #endif
+        }
+
         while (Serial2.available() > 0) {
             uint8_t b = Serial2.read();
 
@@ -85,20 +104,36 @@ bool RS485Motor::waitForMoveComplete(unsigned long timeoutMs) {
 
             rxBuf[idx++] = b;
 
-            // Standard MKS 0xFD response frame is 5 bytes: [0xFB, ID, 0xFD, status, CRC]
+            // Standard 5-byte response frame: [0xFB, ID, cmd, status, CRC]
             if (idx >= 5) {
-                if (rxBuf[1] == MKS_RS485_ID && rxBuf[2] == 0xFD) {
+                if (rxBuf[1] == MKS_RS485_ID && calcCRC(rxBuf, 4) == rxBuf[4]) {
+                    uint8_t cmd = rxBuf[2];
                     uint8_t status = rxBuf[3];
-                    if (status == 0x02) {
-                        return true;  // Move completed
-                    } else if (status == 0x00) {
-                        return false; // Move failed
+
+                    if (cmd == 0xFD) {
+                        if (status == 0x02) {
+                            return true;  // Move completed normally
+                        } else if (status == 0x00) {
+                            if (isStalled()) {
+                                releaseProtection();
+                            }
+                            return false; // Move failed
+                        }
+                    } else if (cmd == 0x3E && status == 0x01) {
+                        // Motor entered Locked-Rotor Protection -> release immediately and abort wait
+                        releaseProtection();
+                        return false;
                     }
                 }
-                idx = 0; // Reset frame parser if status was 0x01 (started/running)
+                idx = 0;
             }
         }
         delay(2);
+    }
+
+    // Timeout fallback: check if motor stalled without reporting
+    if (isStalled()) {
+        releaseProtection();
     }
     return false;
 }
@@ -307,8 +342,14 @@ void RS485Motor::moveRelative(float distance, int speed) {
     sendPacket(packet, 11);
 
     unsigned long estimatedMs = ((absPulses * 60000UL) / (3200UL * clampedSpeed)) + 2000;
-    waitForMoveComplete(estimatedMs);
-    _currentPosition += distance;
+    bool completed = waitForMoveComplete(estimatedMs);
+
+    if (completed) {
+        _currentPosition += distance;
+    } else {
+        // Move was aborted/stalled: read actual stopped position from 48-bit encoder
+        syncPositionFromEncoder(_currentPosition);
+    }
 }
 
 void RS485Motor::moveAbsolute(float distance, int speed) {
@@ -337,10 +378,29 @@ void RS485Motor::home() {
 
     // Wait up to 60 seconds for MKS SERVO57D to complete its built-in homing sequence
     unsigned long startTime = millis();
+    unsigned long lastPollTime = millis();
     uint8_t rxBuf[8];
     int idx = 0;
 
     while (millis() - startTime < 60000) {
+        // Poll stall status (0x3E) every 400 ms so a blocked Z-axis exits immediately
+        if (millis() - lastPollTime >= 400 && idx == 0 && Serial2.available() == 0) {
+            lastPollTime = millis();
+            uint8_t pollCmd[4] = {0xFA, MKS_RS485_ID, 0x3E, 0x00};
+            pollCmd[3] = calcCRC(pollCmd, 3);
+
+            #ifdef PIN_RS485_DE
+              digitalWrite(PIN_RS485_DE, HIGH);
+              delayMicroseconds(50);
+            #endif
+            Serial2.write(pollCmd, 4);
+            Serial2.flush();
+            #ifdef PIN_RS485_DE
+              delayMicroseconds(50);
+              digitalWrite(PIN_RS485_DE, LOW);
+            #endif
+        }
+
         while (Serial2.available() > 0) {
             uint8_t b = Serial2.read();
 
@@ -350,22 +410,25 @@ void RS485Motor::home() {
 
             rxBuf[idx++] = b;
 
-            // MKS 0x91 response frame: [0xFB, ID, 0x91, status, CRC]
+            // Standard 5-byte response frame: [0xFB, ID, cmd, status, CRC]
             if (idx >= 5) {
-                if (rxBuf[1] == MKS_RS485_ID && rxBuf[2] == 0x91) {
-                    if (calcCRC(rxBuf, 4) == rxBuf[4]) {
-                        uint8_t status = rxBuf[3];
+                if (rxBuf[1] == MKS_RS485_ID && calcCRC(rxBuf, 4) == rxBuf[4]) {
+                    uint8_t cmd = rxBuf[2];
+                    uint8_t status = rxBuf[3];
+
+                    if (cmd == 0x91) {
                         if (status == 0x02) {
-                            // Homing succeeded: MKS motor zeroed its internal axis
                             _currentPosition = 0.0;
                             _isHomed = true;
                             return;
                         } else if (status == 0x00) {
-                            // Homing failed
                             _isHomed = false;
                             return;
                         }
-                        // Status 0x01 = homing started/in progress; keep waiting
+                    } else if (cmd == 0x3E && status == 0x01) {
+                        // Stalled during homing -> exit immediately so main.cpp can alert & clear
+                        _isHomed = false;
+                        return;
                     }
                 }
                 idx = 0;
@@ -379,6 +442,38 @@ void RS485Motor::home() {
 
 bool RS485Motor::isHomed() {
     return _isHomed;
+}
+
+// Reads Locked-Rotor Protection status (Command 0x3E): returns true if stalled/protected
+bool RS485Motor::isStalled() {
+    uint8_t cmd[4] = {0xFA, MKS_RS485_ID, 0x3E, 0x00};
+    cmd[3] = calcCRC(cmd, 3);
+    sendPacket(cmd, 4);
+
+    uint8_t resp[5];
+    int idx = 0;
+    unsigned long start = millis();
+
+    while (millis() - start < 150 && idx < 5) {
+        while (Serial2.available() > 0 && idx < 5) {
+            uint8_t b = Serial2.read();
+            if (idx == 0 && b != 0xFB) continue;
+            resp[idx++] = b;
+        }
+        if (idx < 5) delay(1);
+    }
+
+    if (idx == 5 && resp[1] == MKS_RS485_ID && resp[2] == 0x3E && calcCRC(resp, 4) == resp[4]) {
+        return (resp[3] == 0x01); // 0x01 = Protected/Stalled
+    }
+    return false;
+}
+
+// Releases Locked-Rotor Protection state (Command 0x3D)
+bool RS485Motor::releaseProtection() {
+    uint8_t cmd[4] = {0xFA, MKS_RS485_ID, 0x3D, 0x00};
+    cmd[3] = calcCRC(cmd, 3);
+    return sendConfigCommand(cmd, 4, 0x3D);
 }
 
 float RS485Motor::getPosition() {

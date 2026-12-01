@@ -431,3 +431,20 @@ void Display::showWaitScreen(String line1, String line2) {
     u8g2.drawStr(10, 45, line2.c_str());
     u8g2.sendBuffer();
 }
+
+void Display::showMotorConfigSummary() {
+    u8g2.clearBuffer();
+    u8g2.setFont(u8g2_font_5x8_tf);
+
+    // Header
+    u8g2.drawStr(0, 9, "MKS57D CONFIGURED:");
+    u8g2.drawHLine(0, 12, 128);
+
+    // 4-line parameter overview
+    u8g2.drawStr(0, 24, "Mode: SR_vFOC | 16u");
+    u8g2.drawStr(0, 36, "Curr: 1600mA  | EN:Hold");
+    u8g2.drawStr(0, 48, "Prot: Enable  | Lim:ON");
+    u8g2.drawStr(0, 60, "Home: CW / 300 RPM");
+
+    u8g2.sendBuffer();
+}
