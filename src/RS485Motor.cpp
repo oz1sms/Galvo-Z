@@ -173,7 +173,7 @@ void RS485Motor::setEnable(bool enable) {
     delay(20);
 }
 
-// Writes Work Mode (SR_vFOC), Microstep (16), and Home/EndLimit parameters to MKS SERVO57D
+// Writes Work Mode (SR_vFOC), Current (1600 mA), Microstep (16), EN=Hold, Stall Protect, and Home/EndLimit params
 bool RS485Motor::configureMotor() {
     // 1. Set Work Mode = SR_vFOC (0x05) -> [FA, ID, 82, 05, CRC]
     uint8_t modePkt[5] = {0xFA, MKS_RS485_ID, 0x82, MKS_WORK_MODE_SR_VFOC, 0x00};
@@ -181,13 +181,39 @@ bool RS485Motor::configureMotor() {
     if (!sendConfigCommand(modePkt, 5, 0x82)) return false;
     delay(30);
 
-    // 2. Set Subdivision = 16 microsteps (0x10) -> [FA, ID, 84, 10, CRC]
+    // 2. Set Working Current = 1600 mA -> [FA, ID, 83, MaH, MaL, CRC]
+    uint16_t currentMa = MKS_DEFAULT_CURRENT_MA;
+    uint8_t currPkt[6] = {
+        0xFA,
+        MKS_RS485_ID,
+        0x83,
+        (uint8_t)((currentMa >> 8) & 0xFF),
+        (uint8_t)(currentMa & 0xFF),
+        0x00
+    };
+    currPkt[5] = calcCRC(currPkt, 5);
+    if (!sendConfigCommand(currPkt, 6, 0x83)) return false;
+    delay(30);
+
+    // 3. Set Subdivision = 16 microsteps (0x10) -> [FA, ID, 84, 10, CRC]
     uint8_t stepPkt[5] = {0xFA, MKS_RS485_ID, 0x84, MKS_SUBDIVISION_16, 0x00};
     stepPkt[4] = calcCRC(stepPkt, 4);
     if (!sendConfigCommand(stepPkt, 5, 0x84)) return false;
     delay(30);
 
-    // 3. Set Home & EndLimit Parameters (0x90) -> [FA, ID, 90, Trig, Dir, SpdH, SpdL, EndLimit, CRC]
+    // 4. Set EN Pin Active Mode = Hold (0x02) -> [FA, ID, 85, 02, CRC]
+    uint8_t enPkt[5] = {0xFA, MKS_RS485_ID, 0x85, MKS_EN_PIN_HOLD, 0x00};
+    enPkt[4] = calcCRC(enPkt, 4);
+    if (!sendConfigCommand(enPkt, 5, 0x85)) return false;
+    delay(30);
+
+    // 5. Enable Locked-Rotor / Stall Protection -> [FA, ID, 88, 01, CRC]
+    uint8_t protPkt[5] = {0xFA, MKS_RS485_ID, 0x88, 0x01, 0x00};
+    protPkt[4] = calcCRC(protPkt, 4);
+    if (!sendConfigCommand(protPkt, 5, 0x88)) return false;
+    delay(30);
+
+    // 6. Set Home & EndLimit Parameters (0x90) -> [FA, ID, 90, Trig, Dir, SpdH, SpdL, EndLimit, CRC]
     uint16_t homeSpeed = MKS_DEFAULT_HOME_RPM;
     uint8_t homePkt[9] = {
         0xFA,

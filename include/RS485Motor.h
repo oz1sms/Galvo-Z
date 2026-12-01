@@ -10,16 +10,20 @@
 #define MKS_ENCODER_CPR 16384.0        // 0x4000 counts per revolution
 
 // MKS SERVO57D Configuration Defaults
-#define MKS_WORK_MODE_SR_VFOC 0x05
-#define MKS_SUBDIVISION_16    0x10
-#define MKS_HOME_TRIG_LOW     0x00     // Use 0x00 for NO switch to EGND
-#define MKS_HOME_TRIG_HIGH    0x01     // Use 0x01 for NC switch (wire-break safe)
-#define MKS_HOME_DIR_CW       0x00
-#define MKS_HOME_DIR_CCW      0x01
+#define MKS_WORK_MODE_SR_VFOC  0x05
+#define MKS_SUBDIVISION_16     0x10
+#define MKS_DEFAULT_CURRENT_MA 1600    // Working current in mA (max 3000 mA)
+#define MKS_EN_PIN_LOW         0x00
+#define MKS_EN_PIN_HIGH        0x01
+#define MKS_EN_PIN_HOLD        0x02    // Always enabled (holds Z-axis without external EN wire)
+#define MKS_HOME_TRIG_LOW      0x00    // Use 0x00 for NO switch to EGND
+#define MKS_HOME_TRIG_HIGH     0x01    // Use 0x01 for NC switch (wire-break safe)
+#define MKS_HOME_DIR_CW        0x00
+#define MKS_HOME_DIR_CCW       0x01
 
-#define MKS_DEFAULT_HOME_TRIG MKS_HOME_TRIG_LOW
-#define MKS_DEFAULT_HOME_DIR  MKS_HOME_DIR_CW
-#define MKS_DEFAULT_HOME_RPM  200
+#define MKS_DEFAULT_HOME_TRIG  MKS_HOME_TRIG_LOW
+#define MKS_DEFAULT_HOME_DIR   MKS_HOME_DIR_CW
+#define MKS_DEFAULT_HOME_RPM   300
 
 class RS485Motor {
   private:

@@ -136,7 +136,10 @@ Before running the Setup Wizard or `Configure Motor`, verify the basic RS485 com
 #### Automated Motor Parameters (`Configure Motor` / Setup Wizard)
 Running **Setup -> Configure Motor** (or starting the **Setup Wizard**) automatically writes the following settings to the MKS SERVO57D over RS485 and immediately runs a homing cycle:
 - **Work Mode (`0x82`):** `SR_vFOC` (`0x05`, Serial closed-loop FOC mode)
+- **Working Current (`0x83`):** `1600 mA` (adjustable via `MKS_DEFAULT_CURRENT_MA` in `RS485Motor.h`, max `3000 mA`)
 - **Subdivision (`0x84`):** `16` microsteps (`3200` pulses/rev = `400.0` steps/mm on an `8.0` mm leadscrew)
+- **Enable Pin Mode (`0x85`):** `Hold` (`0x02`, always enabled so the Z-axis stays locked without an external `EN` wire)
+- **Stall / Locked-Rotor Protection (`0x88`):** `Enable` (`0x01`, cuts coil power automatically if the axis binds or hits an obstruction)
 - **Home & End-Limit (`0x90`):** `HmTrig = Low`, `HmDir = CW`, `HmSpeed = 300 RPM`, `EndLimit = Enable`
 
 ---
