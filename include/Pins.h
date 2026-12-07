@@ -25,6 +25,12 @@
   #define PIN_ENC_B        33 // WeAct FPC pin 9
   #define PIN_ENC_BTN      25 // WeAct FPC pin 10
 
+  // --- Quick-Step Buttons (Input-only: requires external 10k pull-up to 3.3V) ---
+  #define PIN_BTN_PLUS10   34 // WeAct FPC pin 6
+  #define PIN_BTN_MINUS10  35 // WeAct FPC pin 7
+  #define PIN_BTN_PLUS100  39 // WeAct FPC pin 5
+  #define PIN_BTN_MINUS100 38 // WeAct FPC pin 4
+
   // --- Top Limit Switch ---
   #define PIN_LIMIT_TOP    23 // WeAct FPC pin 13
 
@@ -49,6 +55,12 @@
   #define PIN_ENC_B        33
   #define PIN_ENC_BTN      25
 
+  // --- Quick-Step Buttons (Input-only: requires external 10k pull-up to 3.3V) ---
+  #define PIN_BTN_PLUS10   34
+  #define PIN_BTN_MINUS10  35
+  #define PIN_BTN_PLUS100  36 // VP
+  #define PIN_BTN_MINUS100 39 // VN
+
   // --- Top Limit Switch ---
   #define PIN_LIMIT_TOP    27
 
@@ -58,12 +70,12 @@
 
   // --- Motor Driver: ESD (Step / Dir / Enable) ---
   #define PIN_ESD_EN       14
-  #define PIN_ESD_STEP     12
+  #define PIN_ESD_STEP     18 // Moved from GPIO 12 (boot strapping pin)
   #define PIN_ESD_DIR      13
 
   // --- External Pedal Button & Laser Trigger Relay ---
   #define PIN_PEDAL_BTN    4
-  #define PIN_LASER_RELAY  15
+  #define PIN_LASER_RELAY  26 // Moved from GPIO 15 (boot strapping pin)
 #endif
 
 #endif

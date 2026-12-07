@@ -158,6 +158,35 @@ bool confirmSaveYes = true;
 bool isSystemCalibrated = false;
 int wizardLensIndex = 0;
 
+// --- Quick-Step Buttons (+10, -10, +100, -100) ---
+const int QUICK_BTN_PINS[4] = {
+    PIN_BTN_PLUS10, PIN_BTN_MINUS10, PIN_BTN_PLUS100, PIN_BTN_MINUS100
+};
+const float QUICK_BTN_VALUES[4] = { 10.0f, -10.0f, 100.0f, -100.0f };
+bool quickBtnLastState[4] = { HIGH, HIGH, HIGH, HIGH };
+unsigned long quickBtnLastTime[4] = { 0, 0, 0, 0 };
+
+void initQuickButtons() {
+    for (int i = 0; i < 4; i++) {
+        pinMode(QUICK_BTN_PINS[i], INPUT); // External 10k pull-up to 3.3V required
+        quickBtnLastState[i] = digitalRead(QUICK_BTN_PINS[i]);
+    }
+}
+
+float readQuickButtons() {
+    unsigned long now = millis();
+    for (int i = 0; i < 4; i++) {
+        bool state = digitalRead(QUICK_BTN_PINS[i]);
+        if (state == LOW && quickBtnLastState[i] == HIGH && (now - quickBtnLastTime[i] > 150)) {
+            quickBtnLastTime[i] = now;
+            quickBtnLastState[i] = LOW;
+            return QUICK_BTN_VALUES[i];
+        }
+        quickBtnLastState[i] = state;
+    }
+    return 0.0f;
+}
+
 // Saves current Z position to NVRAM only if it actually changed (prevents flash wear)
 void saveLastZIfChanged() {
     float currentZ = z_axis.getPosition();
@@ -266,6 +295,7 @@ void setup() {
   }
 
   encoderBtn.begin();
+  initQuickButtons();
   engravingTrigger.begin();
   oled.begin();
   z_axis.begin(); 
@@ -287,6 +317,7 @@ void loop() {
   bool btnClicked   = encoderBtn.isButtonClicked();
   bool rotatedRight = encoderBtn.isRotatedRight();
   bool rotatedLeft  = encoderBtn.isRotatedLeft();
+  float quickDelta  = readQuickButtons();
 
   // Encoder Acceleration
   int encMult = 1; 
@@ -316,7 +347,7 @@ void loop() {
       if (menuIndex >= MENU_ITEMS_COUNT) menuIndex = MENU_ITEMS_COUNT - 1;
       
       { // Scope for topBar string
-        String topBar = String(lensNames[selectedLens]) + " " + String(materialHeight, 1) + "mm";
+        String topBar = String(lensNames[selectedLens]) + " " + String(materialHeight, 2) + "mm";
         if (selectedColorIndex > 0) topBar += " C:" + String(colorNames[selectedColorIndex]);
         oled.showListMenu(topBar, menuItems, MENU_ITEMS_COUNT, menuIndex);
       }
@@ -338,9 +369,11 @@ void loop() {
       break;
       
     case STATE_MAT_HEIGHT:
-      if (rotatedRight) materialHeight += (0.1 * encMult);
-      if (rotatedLeft)  materialHeight -= (0.1 * encMult);
+      if (rotatedRight) materialHeight += (0.01 * encMult);
+      if (rotatedLeft)  materialHeight -= (0.01 * encMult);
+      if (quickDelta != 0.0f) materialHeight += quickDelta;
       if (materialHeight < 0.0) materialHeight = 0.0;
+      if (materialHeight > maxPhysicalHeight) materialHeight = maxPhysicalHeight;
       
       oled.showMaterialHeightMenu(materialHeight);
       
@@ -376,8 +409,8 @@ void loop() {
 
     case STATE_3D_MANUAL: {
       float moveDist = 0.0;
-      if (rotatedRight) moveDist = 0.1 * encMult;
-      if (rotatedLeft)  moveDist = -0.1 * encMult;
+      if (rotatedRight) moveDist = 0.01 * encMult;
+      if (rotatedLeft)  moveDist = -0.01 * encMult;
       
       if (moveDist != 0.0) {
           float currentPos = z_axis.getPosition();
@@ -427,8 +460,9 @@ void loop() {
           if (engraveAutoSeconds > 59) engraveAutoSeconds = 59;
       } 
       else if (engraveAutoSetupStep == 3) { 
-          if (rotatedRight) engraveAutoDepth += (0.1 * encMult);
-          if (rotatedLeft)  engraveAutoDepth -= (0.1 * encMult);
+          if (rotatedRight) engraveAutoDepth += (0.01 * encMult);
+          if (rotatedLeft)  engraveAutoDepth -= (0.01 * encMult);
+          if (quickDelta != 0.0f) engraveAutoDepth += quickDelta;
           if (engraveAutoDepth < 0.0) engraveAutoDepth = 0.0;
       }
 
@@ -476,7 +510,7 @@ void loop() {
             float progress = (float)elapsed / (float)autoTotalDurationMs;
             float expectedZ = autoStartZ - ((autoStartZ - autoTargetZ) * progress);
 
-            if (abs(expectedZ - z_axis.getPosition()) > 0.01) {
+            if (fabs(expectedZ - z_axis.getPosition()) > 0.005f) {
                 z_axis.moveAbsolute(expectedZ, 100); 
             }
 
@@ -566,7 +600,11 @@ void loop() {
       oled.showListMenu("--- SETUP ---", setupMenuItems, SETUP_MENU_COUNT, setupMenuIndex);
       
       if (btnClicked) {
-        if (setupMenuIndex == 0) currentState = STATE_CALIBRATE_HEIGHT;
+        if (setupMenuIndex == 0) {
+            if (performSafeHome()) {
+                currentState = STATE_CALIBRATE_HEIGHT;
+            }
+        }
         if (setupMenuIndex == 1) {
             calibrateLensSelectIndex = 0;
             editingLensValue = false;
@@ -597,15 +635,19 @@ void loop() {
       break;
 
     case STATE_CALIBRATE_HEIGHT:
-      if (rotatedRight) maxPhysicalHeight += (0.1 * encMult);
-      if (rotatedLeft)  maxPhysicalHeight -= (0.1 * encMult);
+      if (rotatedRight) maxPhysicalHeight += (0.01 * encMult);
+      if (rotatedLeft)  maxPhysicalHeight -= (0.01 * encMult);
+      if (quickDelta != 0.0f) maxPhysicalHeight += quickDelta;
       if (maxPhysicalHeight < 50.0) maxPhysicalHeight = 50.0;
       if (maxPhysicalHeight > 600.0) maxPhysicalHeight = 600.0;
       
       oled.showCalibrateHeightMenu(maxPhysicalHeight);
       
       if (btnClicked) {
-        nvram.putFloat("maxHeight", maxPhysicalHeight); 
+        nvram.putFloat("maxHeight", maxPhysicalHeight);
+        z_axis.setCurrentPosition(maxPhysicalHeight);
+        float targetFocusZ = calculateTargetFocusZ();
+        moveWithWaitMessage(targetFocusZ, 200, "Max H saved", "Moving to focus");
         currentState = STATE_SETUP_MENU;
       }
       break;
@@ -643,8 +685,9 @@ void loop() {
           if (calibrateLensSelectIndex > visibleCount) calibrateLensSelectIndex = visibleCount; 
       } else {
           int realIndex = visibleIndices[calibrateLensSelectIndex];
-          if (rotatedRight) lensFocusDistances[realIndex] += (0.1 * encMult);
-          if (rotatedLeft)  lensFocusDistances[realIndex] -= (0.1 * encMult);
+          if (rotatedRight) lensFocusDistances[realIndex] += (0.01 * encMult);
+          if (rotatedLeft)  lensFocusDistances[realIndex] -= (0.01 * encMult);
+          if (quickDelta != 0.0f) lensFocusDistances[realIndex] += quickDelta;
           if (lensFocusDistances[realIndex] < 0.0) lensFocusDistances[realIndex] = 0.0;
           if (lensFocusDistances[realIndex] > 530.0) lensFocusDistances[realIndex] = 530.0;
 
@@ -675,8 +718,8 @@ void loop() {
           if (calibrateColorSelectIndex < 1) calibrateColorSelectIndex = 1; 
           if (calibrateColorSelectIndex >= TOTAL_COLORS + 1) calibrateColorSelectIndex = TOTAL_COLORS; 
       } else {
-          if (rotatedRight) colorOffsets[calibrateColorSelectIndex] += (0.1 * encMult);
-          if (rotatedLeft)  colorOffsets[calibrateColorSelectIndex] -= (0.1 * encMult);
+          if (rotatedRight) colorOffsets[calibrateColorSelectIndex] += (0.01 * encMult);
+          if (rotatedLeft)  colorOffsets[calibrateColorSelectIndex] -= (0.01 * encMult);
           if (colorOffsets[calibrateColorSelectIndex] < -10.0) colorOffsets[calibrateColorSelectIndex] = -10.0;
           if (colorOffsets[calibrateColorSelectIndex] > 10.0) colorOffsets[calibrateColorSelectIndex] = 10.0;
       }
@@ -698,8 +741,8 @@ void loop() {
       break;
 
     case STATE_CALIBRATE_FOCUS:
-      if (rotatedRight) z_axis.moveRelative(0.1 * encMult, globalJogSpeed);
-      if (rotatedLeft)  z_axis.moveRelative(-0.1 * encMult, globalJogSpeed);
+      if (rotatedRight) z_axis.moveRelative(0.01 * encMult, globalJogSpeed);
+      if (rotatedLeft)  z_axis.moveRelative(-0.01 * encMult, globalJogSpeed);
       
       oled.showCalibrateFocusMenu(z_axis.getPosition());
       
@@ -742,8 +785,8 @@ void loop() {
               bool ok = z_axis.configureMotor();
 
               if (ok) {
-                oled.showMotorConfigSummary();
-                delay(10000);
+                  oled.showMotorConfigSummary();
+                  delay(10000);
 
                   if (performSafeHome()) {
                       float targetFocusZ = calculateTargetFocusZ();
@@ -821,8 +864,9 @@ void loop() {
       break;
 
     case STATE_WIZ_HEIGHT:
-      if (rotatedRight) maxPhysicalHeight += (0.1 * encMult);
-      if (rotatedLeft)  maxPhysicalHeight -= (0.1 * encMult);
+      if (rotatedRight) maxPhysicalHeight += (0.01 * encMult);
+      if (rotatedLeft)  maxPhysicalHeight -= (0.01 * encMult);
+      if (quickDelta != 0.0f) maxPhysicalHeight += quickDelta;
       if (maxPhysicalHeight < 50.0) maxPhysicalHeight = 50.0;
       if (maxPhysicalHeight > 600.0) maxPhysicalHeight = 600.0;
       
@@ -890,8 +934,9 @@ void loop() {
       }
 
       // Adjust focal distance directly without moving the motor
-      if (rotatedRight) lensFocusDistances[wizardLensIndex] += (0.1 * encMult);
-      if (rotatedLeft)  lensFocusDistances[wizardLensIndex] -= (0.1 * encMult);
+      if (rotatedRight) lensFocusDistances[wizardLensIndex] += (0.01 * encMult);
+      if (rotatedLeft)  lensFocusDistances[wizardLensIndex] -= (0.01 * encMult);
+      if (quickDelta != 0.0f) lensFocusDistances[wizardLensIndex] += quickDelta;
       if (lensFocusDistances[wizardLensIndex] < 0.0) lensFocusDistances[wizardLensIndex] = 0.0;
       if (lensFocusDistances[wizardLensIndex] > 600.0) lensFocusDistances[wizardLensIndex] = 600.0;
 
