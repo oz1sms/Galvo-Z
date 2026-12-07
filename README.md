@@ -10,7 +10,7 @@ An ESP32-based motorized Z-axis and autofocus control system engineered for Galv
 - **Multi-Driver Motor Architecture:** Compile-time switching (`#define ACTIVE_MOTOR`) between **RS485**, standard **STEP/DIR (ESD)**, and a **Dummy** simulation driver for offline UI testing without hardware.
 - **Closed-Loop MKS SERVO57D Support & Stall Recovery:** Native binary protocol implementation for MKS SERVO57D closed-loop stepper motors over RS485 (`0xFD` relative move with completion feedback, `0x31` 48-bit accumulated encoder readout, `0x3E` live stall polling, `0x3D` automatic protection release, `0x90` home/limit configuration, `0x91` native Go Home, `0xF3` enable, `0xF7` emergency stop, and `0x80` magnetic encoder calibration).
 - **One-Click RS485 Motor Configuration:** Built-in `Configure Motor` routine (also executed automatically at the start of the Setup Wizard) writes `SR_vFOC` work mode (`0x82`), `1600 mA` working current (`0x83`), `16` microsteps (`0x84`), `EN=Hold` (`0x85`), locked-rotor protection (`0x88`), and homing/end-limit parameters (`0x90`) directly to the MKS SERVO57D over RS485, displays a 4-line OLED summary, and runs automatic Z-axis homing.
-- **Quick-Step Buttons & 0.01 mm Fine Precision:** Four momentary pushbuttons (`+10`, `-10`, `+100`, `-100 mm`) allow rapid entry of large heights and focal distances, while the EC11 rotary encoder provides **0.01 mm** fine adjustment with velocity-sensitive acceleration.
+- **Quick-Step Toggle Switches & 0.01 mm Fine Precision:** Two momentary `(ON)-OFF-(ON)` center-off spring-return toggle switches (**±10 mm** and **±100 mm**) allow rapid, intuitive entry of large heights and focal distances, while the EC11 rotary encoder provides **0.01 mm** fine adjustment with velocity-sensitive acceleration.
 - **Persistent Z-Axis Position (NVRAM + Encoder Sync):** Automatically saves the current Z-height in ESP32 NVRAM (`lastZ`) whenever motion completes, restores it across full power cycles, and anchors the MKS SERVO57D 48-bit encoder baseline at boot.
 - **Isolated LightBurn Pedal & Auto-Start Trigger:** Non-blocking software-debounced push-button pedal input (`PIN_PEDAL_BTN`) and galvanically isolated relay trigger output (`PIN_LASER_RELAY`) for manual LightBurn triggering and single-shot automatic start during 3D engraving runs.
 - **Dual-Mode Precision Homing:**
@@ -48,10 +48,10 @@ The default build target is `esp32_wroom_da` (`ACTIVE_BOARD=0`). You can switch 
 | **EC11 Rotary Encoder** | Encoder A | `GPIO 32` | Hardware Interrupt (`INPUT_PULLUP`) |
 | | Encoder B | `GPIO 33` | Hardware Interrupt (`INPUT_PULLUP`) |
 | | Push Button | `GPIO 25` | Debounced (`INPUT_PULLUP`) |
-| **Quick-Step Buttons** | `+10 mm` | `GPIO 34` | Input-only — **requires external 10 kΩ pull-up to 3.3V** |
-| | `-10 mm` | `GPIO 35` | Input-only — **requires external 10 kΩ pull-up to 3.3V** |
-| | `+100 mm` | `GPIO 36` | (`VP`) Input-only — **requires external 10 kΩ pull-up to 3.3V** |
-| | `-100 mm` | `GPIO 39` | (`VN`) Input-only — **requires external 10 kΩ pull-up to 3.3V** |
+| **Quick-Step Switch 1 (`±10 mm`)** | `+10 mm` (`PIN_BTN_PLUS10`) | `GPIO 34` | `(ON)-OFF-(ON)` center-off switch — **requires 10 kΩ pull-up to 3.3V** |
+| | `-10 mm` (`PIN_BTN_MINUS10`) | `GPIO 35` | `(ON)-OFF-(ON)` center-off switch — **requires 10 kΩ pull-up to 3.3V** |
+| **Quick-Step Switch 2 (`±100 mm`)** | `+100 mm` (`PIN_BTN_PLUS100`) | `GPIO 36` | (`VP`) `(ON)-OFF-(ON)` center-off switch — **requires 10 kΩ pull-up to 3.3V** |
+| | `-100 mm` (`PIN_BTN_MINUS100`) | `GPIO 39` | (`VN`) `(ON)-OFF-(ON)` center-off switch — **requires 10 kΩ pull-up to 3.3V** |
 | **Limit Switch (ESD Mode)** | Top Endstop | `GPIO 27` | Active `LOW` (`PIN_LIMIT_TOP` — used in `ESD` mode; `RS485` mode wires switch to MKS `IN_1`) |
 | **RS485 Interface** | TX (`Serial2`) | `GPIO 16` | Connects to RS485 transceiver DI/TX |
 | | RX (`Serial2`) | `GPIO 17` | Connects to RS485 transceiver RO/RX |
@@ -63,7 +63,7 @@ The default build target is `esp32_wroom_da` (`ACTIVE_BOARD=0`). You can switch 
 
 ### 2. WeAct Studio CAN485 DevBoard V1 (`env:weact_can485_v1` / `BOARD_WEACT_CAN485`)
 
-> **Note:** On the WeAct CAN485 V1 board, `GPIO 21`, `GPIO 22`, and `GPIO 17` are internally wired to the onboard RS485 transceiver. I2C, quick-step buttons, limit switch, pedal, and relay signals are mapped to the FPC connector pins, and `MOTOR_TYPE_ESD` is disabled on this target.
+> **Note:** On the WeAct CAN485 V1 board, `GPIO 21`, `GPIO 22`, and `GPIO 17` are internally wired to the onboard RS485 transceiver. I2C, quick-step toggle switches, limit switch, pedal, and relay signals are mapped to the FPC connector pins, and `MOTOR_TYPE_ESD` is disabled on this target.
 
 | Peripheral | Signal | ESP32 GPIO | Notes |
 | :--- | :--- | :---: | :--- |
@@ -72,10 +72,10 @@ The default build target is `esp32_wroom_da` (`ACTIVE_BOARD=0`). You can switch 
 | **EC11 Rotary Encoder** | Encoder A | `GPIO 32` | FPC pin 8 (`INPUT_PULLUP`) |
 | | Encoder B | `GPIO 33` | FPC pin 9 (`INPUT_PULLUP`) |
 | | Push Button | `GPIO 25` | FPC pin 10 (`INPUT_PULLUP`) |
-| **Quick-Step Buttons** | `+10 mm` | `GPIO 34` | FPC pin 6 — **requires external 10 kΩ pull-up to 3.3V** |
-| | `-10 mm` | `GPIO 35` | FPC pin 7 — **requires external 10 kΩ pull-up to 3.3V** |
-| | `+100 mm` | `GPIO 39` | FPC pin 5 — **requires external 10 kΩ pull-up to 3.3V** |
-| | `-100 mm` | `GPIO 38` | FPC pin 4 — **requires external 10 kΩ pull-up to 3.3V** |
+| **Quick-Step Switch 1 (`±10 mm`)** | `+10 mm` (`PIN_BTN_PLUS10`) | `GPIO 34` | FPC pin 6 — **requires external 10 kΩ pull-up to 3.3V** |
+| | `-10 mm` (`PIN_BTN_MINUS10`) | `GPIO 35` | FPC pin 7 — **requires external 10 kΩ pull-up to 3.3V** |
+| **Quick-Step Switch 2 (`±100 mm`)** | `+100 mm` (`PIN_BTN_PLUS100`) | `GPIO 39` | FPC pin 5 — **requires external 10 kΩ pull-up to 3.3V** |
+| | `-100 mm` (`PIN_BTN_MINUS100`) | `GPIO 38` | FPC pin 4 — **requires external 10 kΩ pull-up to 3.3V** |
 | **Limit Switch (Fallback)** | Top Endstop | `GPIO 23` | FPC pin 13 (`PIN_LIMIT_TOP` — `RS485` mode uses MKS `IN_1`) |
 | **RS485 Interface** | TX (`Serial2`) | `GPIO 22` | Wired to onboard RS485 transceiver (`DI`) |
 | | RX (`Serial2`) | `GPIO 21` | Wired to onboard RS485 transceiver (`RO`) |
@@ -84,7 +84,8 @@ The default build target is `esp32_wroom_da` (`ACTIVE_BOARD=0`). You can switch 
 | | Relay Output | `GPIO 16` | FPC pin 15 (`COM` / `NO`) |
 | **Status LED** | WS2812 RGB | `GPIO 4` | Onboard addressable LED |
 
-> **Quick-Step Button Wiring Note (External Pull-Up Required):** `GPIO 34–39` on the ESP32 are **input-only** pins and do **not** have internal pull-up resistors. Each button **must** be wired with an external **10 kΩ pull-up resistor to `3.3V`** (and an optional **100 nF capacitor to `GND`** for hardware debounce/noise filtering). The momentary switch connects the GPIO pin to **`GND`** when pressed (Active `LOW`).
+> **Quick-Step Toggle Switch Wiring Note (External Pull-Up Required):**
+> The four quick-step inputs (`+10`, `-10`, `+100`, `-100`) are wired using **two 3-pin momentary `(ON)-OFF-(ON)` center-off spring-return toggle switches** (one switch for `±10 mm` and one for `±100 mm`). Connect the **center common pin** of each toggle switch to **`GND`**, and connect the two outer throw pins (`+` and `-`) to their respective GPIO pins. Because `GPIO 34–39` on the ESP32 are **input-only** pins without internal pull-up resistors, each GPIO line **must** have an external **10 kΩ pull-up resistor to `3.3V`** (and an optional **100 nF capacitor to `GND`** for hardware debounce/noise filtering).
 
 > **Hardware Safety Warning:** Always use a galvanically isolated (optocoupler) relay module between `PIN_LASER_RELAY` and the fiber laser controller's pedal input. Connect **only** the relay's dry contacts (`COM` and `NO`) to the laser controller—never share a common `GND` between the laser controller and the ESP32.
 
@@ -145,7 +146,7 @@ Before running the Setup Wizard or `Configure Motor`, verify the basic RS485 com
 - **Optional Bottom Hard-Limit (`IN_2`):** Because `Configure Motor` enables hardware end-limit protection (`EndLimit = Enable`), you can wire a secondary bottom safety switch (~5 mm below the lowest focal point) between **`EGND`** and **`IN_2`** using the same trigger polarity (`NO`/`NC`) as `IN_1` — the motor will automatically stop downward travel if triggered, with no extra firmware setup required.
 
 #### Automated Motor Parameters (`Configure Motor` / Setup Wizard)
-Running **Setup -> Configure Motor** (or starting the **Setup Wizard**) automatically writes the following settings to the MKS SERVO57D over RS485, displays a 4-line summary on the OLED for 5 seconds, and immediately runs a homing cycle:
+Running **Setup -> Configure Motor** (or starting the **Setup Wizard**) automatically writes the following settings to the MKS SERVO57D over RS485, displays a 4-line summary on the OLED, and immediately runs a homing cycle:
 - **Work Mode (`0x82`):** `SR_vFOC` (`0x05`, Serial closed-loop FOC mode)
 - **Working Current (`0x83`):** `1600 mA` (adjustable via `MKS_DEFAULT_CURRENT_MA` in `RS485Motor.h`, max `3000 mA`)
 - **Subdivision (`0x84`):** `16` microsteps (`3200` pulses/rev = `400.0` steps/mm on an `8.0` mm leadscrew)
@@ -160,21 +161,21 @@ Running **Setup -> Configure Motor** (or starting the **Setup Wizard**) automati
 ### First-Boot Setup Wizard
 On initial boot (or via **Setup -> Run Setup Wizard**), the controller guides you through:
 1. **Motor Configuration & Auto-Homing:** In RS485 mode, writes motor parameters (`SR_vFOC`, `1600 mA`, `16` microsteps, `EN=Hold`, stall protection, home/limit settings) and runs `0x91` homing to the top limit switch.
-2. **Max Physical Height (`Max H`):** Enter the measured distance (`mm`) from the top limit position down to the laser bed (supports `+10/-10/+100/-100` quick-step buttons and `0.01 mm` encoder steps).
+2. **Max Physical Height (`Max H`):** Enter the measured distance (`mm`) from the top limit position down to the laser bed (supports `±10` / `±100 mm` quick-step toggle switches and `0.01 mm` encoder steps).
 3. **Active Lens Selection:** Toggle `[X]` on the F-Theta lenses you own.
-4. **Focal Distance Entry:** Set the base focal distance (`mm`) for each enabled lens (supports quick-step buttons and `0.01 mm` encoder steps).
+4. **Focal Distance Entry:** Set the base focal distance (`mm`) for each enabled lens (supports quick-step toggle switches and `0.01 mm` encoder steps).
 
 ### Main Menu
-- **1. Material Height:** Set workpiece thickness (`0.01 mm` precision + quick-step buttons). Automatically moves the Z-axis to the updated focal point if homed.
+- **1. Material Height:** Set workpiece thickness (`0.01 mm` precision + quick-step toggle switches). Automatically moves the Z-axis to the updated focal point if homed.
 - **2. 3D Engraving:**
   - *Manual mode:* Live Z-axis jogging (`0.01 mm` steps with encoder speed multiplier), retaining the saved Z-position across power cycles.
-  - *Auto mode:* Configure engraving duration (`Hours / Min / Sec`) and Z-descent depth (`0.01 mm` precision + quick-step buttons), send a single start pulse to LightBurn, and run automated deep-relief Z-descent.
+  - *Auto mode:* Configure engraving duration (`Hours / Min / Sec`) and Z-descent depth (`0.01 mm` precision + quick-step toggle switches), send a single start pulse to LightBurn, and run automated deep-relief Z-descent.
 - **3. Steel Colors:** Select defocus offset (`Off`, `1`, `2`, `3`, `4`) and immediately apply the Z-offset.
 - **4. Select Lens:** Switch between your enabled F-Theta lenses and move directly to the new focal height.
 - **5. Home z-axis:** Execute the Z-axis homing sequence (`0x91` via MKS `IN_1` in RS485 mode, or `PIN_LIMIT_TOP` in ESD mode) and move to the active lens focal height.
 - **6. Setup / Calibrate:**
-  - *1. Calibrate Max H:* Adjust maximum Z travel height (`mm`, supports quick-step buttons).
-  - *2. Edit Lens Focus:* Fine-tune saved focal distances for active lenses (`0.01 mm` + quick-step buttons).
+  - *1. Calibrate Max H:* Automatically homes Z-axis, lets you adjust maximum Z travel height (`mm`, supports quick-step toggle switches), and moves directly to focus upon saving.
+  - *2. Edit Lens Focus:* Fine-tune saved focal distances for active lenses (`0.01 mm` + quick-step toggle switches).
   - *3. Edit Color Offsets:* Configure defocus offsets (`-10.00 mm` to `+10.00 mm`) for steel color presets `1`–`4`.
   - *4. Run Setup Wizard:* Re-run the initial configuration wizard.
   - *5. Calibrate Focus:* Live-jog the Z-axis (`0.01 mm` steps) to find optimal focus on a test piece and save the resulting base focal length to the active lens (automatically subtracting current material height and color offset).
