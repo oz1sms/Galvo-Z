@@ -25,11 +25,15 @@
   #define PIN_ENC_B        33 // WeAct FPC pin 9
   #define PIN_ENC_BTN      25 // WeAct FPC pin 10
 
-  // --- Quick-Step Buttons (Input-only: requires external 10k pull-up to 3.3V) ---
+  // --- Quick-Step Switches (Input-only: requires external 10k pull-up to 3.3V) ---
   #define PIN_BTN_PLUS10   34 // WeAct FPC pin 6
   #define PIN_BTN_MINUS10  35 // WeAct FPC pin 7
   #define PIN_BTN_PLUS100  39 // WeAct FPC pin 5
   #define PIN_BTN_MINUS100 38 // WeAct FPC pin 4
+
+  // --- Direction Jumpers (LOW / GND = Invert Direction) ---
+  #define PIN_JMP_DIR      37 // WeAct FPC pin 3 (Input-only: requires external 10k pull-up to 3.3V)
+  #define PIN_JMP_HM_DIR   13 // WeAct unused SD pin (Internal pull-up; leave SD slot empty)
 
   // --- Top Limit Switch ---
   #define PIN_LIMIT_TOP    23 // WeAct FPC pin 13
@@ -55,11 +59,15 @@
   #define PIN_ENC_B        33
   #define PIN_ENC_BTN      25
 
-  // --- Quick-Step Buttons (Input-only: requires external 10k pull-up to 3.3V) ---
+  // --- Quick-Step Switches (Input-only: requires external 10k pull-up to 3.3V) ---
   #define PIN_BTN_PLUS10   34
   #define PIN_BTN_MINUS10  35
   #define PIN_BTN_PLUS100  36 // VP
   #define PIN_BTN_MINUS100 39 // VN
+
+  // --- Direction Jumpers (Internal INPUT_PULLUP: Jumper to GND = Invert) ---
+  #define PIN_JMP_DIR      23 // Invert motor move direction when jumpered to GND
+  #define PIN_JMP_HM_DIR   19 // Invert homing direction when jumpered to GND
 
   // --- Top Limit Switch ---
   #define PIN_LIMIT_TOP    27

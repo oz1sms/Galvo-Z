@@ -12,12 +12,15 @@ class ESDMotor {
     int _dir_pin;
     float _currentPosition;
     bool _isHomed;
+    bool _invertMoveDir;
+    bool _invertHomeDir;
 
     void stepPulses(long pulses, int speedRPM);
 
   public:
     ESDMotor(int en_pin, int step_pin, int dir_pin);
     void begin();
+    void setDirectionInvert(bool invertMove, bool invertHome);
     void setEnable(bool enable);
     void home();
     bool isHomed();

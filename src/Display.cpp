@@ -152,9 +152,10 @@ void Display::show3DSetupMenu(int step, int hours, int mins, int secs, float dep
     } 
     else if (step == 4) {
         u8g2.setFont(u8g2_font_ncenB14_tr);
-        u8g2.drawStr((128 - u8g2.getStrWidth("READY!")) / 2, 35, "READY!");
+        u8g2.drawStr((128 - u8g2.getStrWidth("READY!")) / 2, 31, "READY!");
         u8g2.setFont(u8g2_font_5x8_tf); 
-        u8g2.drawStr((128 - u8g2.getStrWidth("(Click to start)")) / 2, 55, "(Click to start)");
+        u8g2.drawStr((128 - u8g2.getStrWidth("Pedal: Start 3D")) / 2, 47, "Pedal: Start 3D");
+        u8g2.drawStr((128 - u8g2.getStrWidth("Encoder: Exit")) / 2, 59, "Encoder: Exit");
     }
 
     u8g2.sendBuffer();

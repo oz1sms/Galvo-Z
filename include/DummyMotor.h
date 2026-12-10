@@ -13,6 +13,10 @@ class DummyMotor {
   public:
     DummyMotor(int tx_pin, int rx_pin);
     void begin();
+    void setDirectionInvert(bool invertMove, bool invertHome) {
+        (void)invertMove;
+        (void)invertHome;
+    }
     void setEnable(bool enable);
     void home();
     bool isHomed();

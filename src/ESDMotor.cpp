@@ -7,6 +7,13 @@ ESDMotor::ESDMotor(int en_pin, int step_pin, int dir_pin) {
     _dir_pin = dir_pin;
     _currentPosition = 0.0;
     _isHomed = false;
+    _invertMoveDir = false;
+    _invertHomeDir = false;
+}
+
+void ESDMotor::setDirectionInvert(bool invertMove, bool invertHome) {
+    _invertMoveDir = invertMove;
+    _invertHomeDir = invertHome;
 }
 
 void ESDMotor::begin() {
@@ -44,8 +51,12 @@ void ESDMotor::moveRelative(float distance, int speed) {
     long pulses = (long)(distance * STEPS_PER_MM);
     if (pulses == 0) return;
 
-    // Set direction pin: HIGH = UP, LOW = DOWN
-    digitalWrite(_dir_pin, (pulses > 0) ? HIGH : LOW);
+    // Set direction pin: HIGH = UP, LOW = DOWN (inverted if PIN_JMP_DIR is jumpered to GND)
+    bool moveUp = (pulses > 0);
+    if (_invertMoveDir) {
+        moveUp = !moveUp;
+    }
+    digitalWrite(_dir_pin, moveUp ? HIGH : LOW);
     delayMicroseconds(10);
 
     stepPulses(abs(pulses), speed);
@@ -64,6 +75,7 @@ void ESDMotor::emergencyStop() {
 
 void ESDMotor::home() {
     pinMode(PIN_LIMIT_TOP, INPUT);
+    float homeSign = _invertHomeDir ? -1.0f : 1.0f;
 
     // 1. SAFETY: Back off if limit switch is already triggered
     int safetyCounter = 0;
@@ -71,7 +83,7 @@ void ESDMotor::home() {
         delay(5); // Debounce
         if (digitalRead(PIN_LIMIT_TOP) == HIGH) break;
 
-        moveRelative(-5.0, 300);
+        moveRelative(-5.0f * homeSign, 300);
         delay(100);
         safetyCounter++;
         if (safetyCounter > 10) {
@@ -90,7 +102,7 @@ void ESDMotor::home() {
                 break;
             }
         }
-        moveRelative(0.5, 600);
+        moveRelative(0.5f * homeSign, 600);
     }
 
     if (!hitLimit1) {
@@ -98,7 +110,7 @@ void ESDMotor::home() {
     }
 
     // 3. BACK-OFF: Move slightly away from the switch
-    moveRelative(-3.0, 300);
+    moveRelative(-3.0f * homeSign, 300);
     delay(200);
 
     // 4. SLOW AND PRECISE SEARCH (Speed: 100 RPM)
@@ -112,14 +124,14 @@ void ESDMotor::home() {
                 break;
             }
         }
-        moveRelative(0.1, 100);
+        moveRelative(0.1f * homeSign, 100);
     }
 
     // 5. ZERO AND MOVE TO REST POSITION
     if (hitLimit2) {
         _currentPosition = 0.0;
         _isHomed = true;
-        moveRelative(-2.0, 300);
+        moveRelative(-2.0f * homeSign, 300);
     }
 }
 

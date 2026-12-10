@@ -9,6 +9,13 @@ RS485Motor::RS485Motor(int tx_pin, int rx_pin) {
     _isHomed = false;
     _hasEncoderBaseline = false;
     _encoderZeroCounts = 0;
+    _invertMoveDir = false;
+    _invertHomeDir = false;
+}
+
+void RS485Motor::setDirectionInvert(bool invertMove, bool invertHome) {
+    _invertMoveDir = invertMove;
+    _invertHomeDir = invertHome;
 }
 
 uint8_t RS485Motor::calcCRC(uint8_t* data, int len) {
@@ -249,13 +256,16 @@ bool RS485Motor::configureMotor() {
     delay(30);
 
     // 6. Set Home & EndLimit Parameters (0x90) -> [FA, ID, 90, Trig, Dir, SpdH, SpdL, EndLimit, CRC]
+    uint8_t homeDir = _invertHomeDir
+        ? ((MKS_DEFAULT_HOME_DIR == MKS_HOME_DIR_CW) ? MKS_HOME_DIR_CCW : MKS_HOME_DIR_CW)
+        : MKS_DEFAULT_HOME_DIR;
     uint16_t homeSpeed = MKS_DEFAULT_HOME_RPM;
     uint8_t homePkt[9] = {
         0xFA,
         MKS_RS485_ID,
         0x90,
         MKS_DEFAULT_HOME_TRIG,
-        MKS_DEFAULT_HOME_DIR,
+        homeDir,
         (uint8_t)((homeSpeed >> 8) & 0xFF),
         (uint8_t)(homeSpeed & 0xFF),
         0x01, // 0x01 = Enable hardware end-limit protection
@@ -320,8 +330,11 @@ void RS485Motor::moveRelative(float distance, int speed) {
     int32_t pulses = (int32_t)(distance * STEPS_PER_MM);
     if (pulses == 0) return;
 
-    // Direction bit: 1 = CCW (UP), 0 = CW (DOWN)
+    // Direction bit: 1 = CCW (UP), 0 = CW (DOWN) — inverted if PIN_JMP_DIR is jumpered to GND
     uint8_t dir = (pulses < 0) ? 0 : 1;
+    if (_invertMoveDir) {
+        dir = (dir == 0) ? 1 : 0;
+    }
     uint16_t clampedSpeed = (uint16_t)constrain(speed, 1, 3000);
     uint8_t acc = 20;
     uint32_t absPulses = abs(pulses);
@@ -486,9 +499,10 @@ void RS485Motor::setCurrentPosition(float position) {
 
     int64_t currentCounts = 0;
     if (readRawEncoderCounts(currentCounts)) {
+        int64_t effectiveCounts = _invertMoveDir ? -currentCounts : currentCounts;
         double mmPerRev = MKS_MICROSTEP_PER_REV / STEPS_PER_MM;
         double countsPerMM = MKS_ENCODER_CPR / mmPerRev;
-        _encoderZeroCounts = currentCounts - (int64_t)llround((double)position * countsPerMM);
+        _encoderZeroCounts = effectiveCounts - (int64_t)llround((double)position * countsPerMM);
         _hasEncoderBaseline = true;
     }
 }
@@ -501,16 +515,17 @@ bool RS485Motor::syncPositionFromEncoder(float fallbackZ) {
         return false;
     }
 
+    int64_t effectiveCounts = _invertMoveDir ? -currentCounts : currentCounts;
     double mmPerRev = MKS_MICROSTEP_PER_REV / STEPS_PER_MM;
     double countsPerMM = MKS_ENCODER_CPR / mmPerRev;
 
     if (!_hasEncoderBaseline) {
         // First sync after ESP32 reboot: anchor encoder zero-point to saved NVRAM position
-        _encoderZeroCounts = currentCounts - (int64_t)llround((double)fallbackZ * countsPerMM);
+        _encoderZeroCounts = effectiveCounts - (int64_t)llround((double)fallbackZ * countsPerMM);
         _hasEncoderBaseline = true;
         _currentPosition = fallbackZ;
     } else {
-        _currentPosition = (float)((double)(currentCounts - _encoderZeroCounts) / countsPerMM);
+        _currentPosition = (float)((double)(effectiveCounts - _encoderZeroCounts) / countsPerMM);
     }
 
     return true;

@@ -33,6 +33,8 @@ class RS485Motor {
     bool _isHomed;
     bool _hasEncoderBaseline;
     int64_t _encoderZeroCounts;
+    bool _invertMoveDir;
+    bool _invertHomeDir;
 
     uint8_t calcCRC(uint8_t* data, int len);
     void sendPacket(uint8_t* data, int len);
@@ -43,6 +45,7 @@ class RS485Motor {
   public:
     RS485Motor(int tx_pin = -1, int rx_pin = -1);
     void begin();
+    void setDirectionInvert(bool invertMove, bool invertHome);
     void setEnable(bool enable);
     bool configureMotor();
     bool calibrateMotor();
