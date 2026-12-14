@@ -3,7 +3,7 @@
 
 #include <Arduino.h>
 
-#define STEPS_PER_MM 400.0
+#define STEPS_PER_MM 800.0
 
 class ESDMotor {
   private:

@@ -5,7 +5,7 @@
 
 #define MKS_RS485_ID 0x01
 #define MKS_RS485_BAUD 38400
-#define STEPS_PER_MM 400.0
+#define STEPS_PER_MM 800.0
 #define MKS_MICROSTEP_PER_REV 3200.0   // 200 full steps * 16 microsteps
 #define MKS_ENCODER_CPR 16384.0        // 0x4000 counts per revolution
 
