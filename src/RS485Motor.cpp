@@ -327,7 +327,7 @@ bool RS485Motor::calibrateMotor() {
 }
 
 void RS485Motor::moveRelative(float distance, int speed) {
-    int32_t pulses = (int32_t)(distance * STEPS_PER_MM);
+    int32_t pulses = (int32_t)lroundf(distance * STEPS_PER_MM);
     if (pulses == 0) return;
 
     // Direction bit: 1 = CCW (UP), 0 = CW (DOWN) — inverted if PIN_JMP_DIR is jumpered to GND
@@ -354,7 +354,9 @@ void RS485Motor::moveRelative(float distance, int speed) {
 
     sendPacket(packet, 11);
 
-    unsigned long estimatedMs = ((absPulses * 60000UL) / (3200UL * clampedSpeed)) + 2000;
+    // Use 64-bit math to prevent 32-bit overflow on long moves at 800+ steps/mm
+    uint64_t travelMs = ((uint64_t)absPulses * 60000ULL) / (3200ULL * (uint64_t)clampedSpeed);
+    unsigned long estimatedMs = (unsigned long)travelMs + 5000UL;
     bool completed = waitForMoveComplete(estimatedMs);
 
     if (completed) {

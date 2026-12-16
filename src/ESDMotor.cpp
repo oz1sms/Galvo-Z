@@ -48,7 +48,7 @@ void ESDMotor::stepPulses(long pulses, int speedRPM) {
 }
 
 void ESDMotor::moveRelative(float distance, int speed) {
-    long pulses = (long)(distance * STEPS_PER_MM);
+    long pulses = lround(distance * STEPS_PER_MM);
     if (pulses == 0) return;
 
     // Set direction pin: HIGH = UP, LOW = DOWN (inverted if PIN_JMP_DIR is jumpered to GND)
