@@ -85,6 +85,7 @@ const char* d3MenuItems[D3_MENU_COUNT] = {
 
 // --- LENS SETTINGS ---
 const char* lensNames[6] = {"70x70", "110x110", "150x150", "200x200", "220x220", "300x300"};
+const char* lensShortNames[6] = {"L70", "L110", "L150", "L200", "L220", "L300"};
 bool activeLenses[6] = {true, true, true, false, false, false}; // First 3 enabled by default
 int lensSelectIndex = 0; // Current menu position (0-5 = lenses, 6 = Save & Continue)
 
@@ -381,9 +382,13 @@ void loop() {
       if (menuIndex < 0) menuIndex = 0;
       if (menuIndex >= MENU_ITEMS_COUNT) menuIndex = MENU_ITEMS_COUNT - 1;
       
-      { // Scope for topBar string
-        String topBar = String(lensNames[selectedLens]) + " " + String(materialHeight, 2) + "mm";
-        if (selectedColorIndex > 0) topBar += " C:" + String(colorNames[selectedColorIndex]);
+      { // Scope for topBar string: e.g. "L110 Z200.00 M12.50 C1"
+        String topBar = String(lensShortNames[selectedLens]) +
+                        " Z" + String(z_axis.getPosition(), 2) +
+                        " M" + String(materialHeight, 2);
+        if (selectedColorIndex > 0) {
+            topBar += " C" + String(colorNames[selectedColorIndex]);
+        }
         oled.showListMenu(topBar, menuItems, MENU_ITEMS_COUNT, menuIndex);
       }
       
