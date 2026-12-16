@@ -12,6 +12,7 @@ An ESP32-based motorized Z-axis and autofocus control system engineered for Galv
 - **Closed-Loop MKS SERVO57D Support & Stall Recovery:** Native binary protocol implementation for MKS SERVO57D closed-loop stepper motors over RS485 (`0xFD` relative move with completion feedback, `0x31` 48-bit accumulated encoder readout, `0x3E` live stall polling, `0x3D` automatic protection release, `0x90` home/limit configuration, `0x91` native Go Home, `0xF3` enable, `0xF7` emergency stop, and `0x80` magnetic encoder calibration).
 - **One-Click RS485 Motor Configuration:** Built-in `Configure Motor` routine (also executed automatically at the start of the Setup Wizard) writes `SR_vFOC` work mode (`0x82`), `1600 mA` working current (`0x83`), `16` microsteps (`0x84`), `EN=Hold` (`0x85`), locked-rotor protection (`0x88`), and homing/end-limit parameters (`0x90`) directly to the MKS SERVO57D over RS485, displays a 4-line OLED summary, and runs automatic Z-axis homing.
 - **Quick-Step Toggle Switches & 0.01 mm Fine Precision:** Two momentary `(ON)-OFF-(ON)` center-off spring-return toggle switches (**±10 mm** and **±100 mm**) allow rapid, intuitive entry of large heights and focal distances, while the EC11 rotary encoder provides **0.01 mm** fine adjustment with velocity-sensitive acceleration.
+- **Live Main Menu Status Bar:** Displays the active lens shorthand (`L70`–`L300`), current Z-axis height (`Z`), workpiece material thickness (`M`), and active steel color offset (`C1`–`C4`, when enabled) on a single compact header line (e.g., `L70 Z200.00 M12.50 C1`).
 - **Persistent Z-Axis Position (NVRAM + Encoder Sync):** Automatically saves the current Z-height in ESP32 NVRAM (`lastZ`) whenever motion completes, restores it across full power cycles, and anchors the MKS SERVO57D 48-bit encoder baseline at boot.
 - **Isolated LightBurn Pedal & Auto-Start Trigger:** Non-blocking software-debounced push-button pedal input (`PIN_PEDAL_BTN`) and galvanically isolated relay trigger output (`PIN_LASER_RELAY`) for manual LightBurn triggering and single-shot automatic start during 3D engraving runs.
 - **Dual-Mode Precision Homing:**
@@ -157,7 +158,7 @@ Before running the Setup Wizard or `Configure Motor`, verify the basic RS485 com
 Running **Setup -> Configure Motor** (or starting the **Setup Wizard**) reads the hardware direction jumpers (`PIN_JMP_DIR` and `PIN_JMP_HM_DIR`), writes the following settings to the MKS SERVO57D over RS485, displays a 4-line summary on the OLED, and immediately runs a homing cycle:
 - **Work Mode (`0x82`):** `SR_vFOC` (`0x05`, Serial closed-loop FOC mode)
 - **Working Current (`0x83`):** `1600 mA` (adjustable via `MKS_DEFAULT_CURRENT_MA` in `RS485Motor.h`, max `3000 mA`)
-- **Subdivision (`0x84`):** `16` microsteps (`3200` pulses/rev = `400.0` steps/mm on an `8.0` mm leadscrew)
+- **Subdivision (`0x84`):** `16` microsteps (`3200` pulses/rev = `800.0` steps/mm on a `4.0` mm leadscrew)
 - **Enable Pin Mode (`0x85`):** `Hold` (`0x02`, always enabled so the Z-axis stays locked without an external `EN` wire)
 - **Stall / Locked-Rotor Protection (`0x88`):** `Enable` (`0x01`, cuts coil power automatically if the axis binds or hits an obstruction)
 - **Home & End-Limit (`0x90`):** `HmTrig = Low`, `HmDir = CW` (or `CCW` when `PIN_JMP_HM_DIR` is jumpered to `GND`), `HmSpeed = 300 RPM`, `EndLimit = Enable`
@@ -174,6 +175,8 @@ On initial boot (or via **Setup -> Run Setup Wizard**), the controller guides yo
 4. **Focal Distance Entry:** Set the base focal distance (`mm`) for each enabled lens (supports quick-step toggle switches and `0.01 mm` encoder steps).
 
 ### Main Menu
+The top status bar displays live system parameters in compact form — for example **`L70 Z200.00 M12.50 C1`** — showing the active lens shorthand (`L70`–`L300`), current Z-axis height (`Z` in `mm`), workpiece material height (`M` in `mm`), and active steel color offset (`C1`–`C4`, omitted when `Off`).
+
 - **1. Material Height:** Set workpiece thickness (`0.01 mm` precision + quick-step toggle switches). Automatically moves the Z-axis to the updated focal point if homed.
 - **2. 3D Engraving:**
   - *Manual mode:* Live Z-axis jogging (`0.01 mm` steps with encoder speed multiplier), retaining the saved Z-position across power cycles.
