@@ -5,7 +5,7 @@
 
 #define MKS_RS485_ID 0x01
 #define MKS_RS485_BAUD 38400
-#define STEPS_PER_MM 400.0
+#define STEPS_PER_MM 800.0
 #define MKS_MICROSTEP_PER_REV 3200.0   // 200 full steps * 16 microsteps
 #define MKS_ENCODER_CPR 16384.0        // 0x4000 counts per revolution
 
@@ -33,6 +33,8 @@ class RS485Motor {
     bool _isHomed;
     bool _hasEncoderBaseline;
     int64_t _encoderZeroCounts;
+    bool _invertMoveDir;
+    bool _invertHomeDir;
 
     uint8_t calcCRC(uint8_t* data, int len);
     void sendPacket(uint8_t* data, int len);
@@ -43,6 +45,7 @@ class RS485Motor {
   public:
     RS485Motor(int tx_pin = -1, int rx_pin = -1);
     void begin();
+    void setDirectionInvert(bool invertMove, bool invertHome);
     void setEnable(bool enable);
     bool configureMotor();
     bool calibrateMotor();

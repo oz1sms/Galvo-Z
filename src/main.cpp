@@ -85,6 +85,7 @@ const char* d3MenuItems[D3_MENU_COUNT] = {
 
 // --- LENS SETTINGS ---
 const char* lensNames[6] = {"70x70", "110x110", "150x150", "200x200", "220x220", "300x300"};
+const char* lensShortNames[6] = {"L70", "L110", "L150", "L200", "L220", "L300"};
 bool activeLenses[6] = {true, true, true, false, false, false}; // First 3 enabled by default
 int lensSelectIndex = 0; // Current menu position (0-5 = lenses, 6 = Save & Continue)
 
@@ -158,7 +159,7 @@ bool confirmSaveYes = true;
 bool isSystemCalibrated = false;
 int wizardLensIndex = 0;
 
-// --- Quick-Step Buttons (+10, -10, +100, -100) ---
+// --- Quick-Step Toggle Switches (+10, -10, +100, -100) ---
 const int QUICK_BTN_PINS[4] = {
     PIN_BTN_PLUS10, PIN_BTN_MINUS10, PIN_BTN_PLUS100, PIN_BTN_MINUS100
 };
@@ -185,6 +186,39 @@ float readQuickButtons() {
         quickBtnLastState[i] = state;
     }
     return 0.0f;
+}
+
+// --- Pedal Button Edge Detection & 5s Dual-Minus Abort ---
+bool pedalLastState = HIGH;
+unsigned long pedalLastDebounceTime = 0;
+unsigned long dualMinusHoldStart = 0;
+const unsigned long ABORT_HOLD_DURATION_MS = 5000;
+
+bool readPedalClicked() {
+    bool state = digitalRead(PIN_PEDAL_BTN);
+    unsigned long now = millis();
+    if (state == LOW && pedalLastState == HIGH && (now - pedalLastDebounceTime > 150)) {
+        pedalLastDebounceTime = now;
+        pedalLastState = LOW;
+        return true;
+    }
+    pedalLastState = state;
+    return false;
+}
+
+// --- Direction Jumpers (LOW / GND = Invert Direction) ---
+void applyDirectionJumpers() {
+#if ACTIVE_BOARD == BOARD_WEACT_CAN485
+    pinMode(PIN_JMP_DIR, INPUT);           // GPIO 37 is input-only (requires external 10k pull-up)
+    pinMode(PIN_JMP_HM_DIR, INPUT_PULLUP); // GPIO 13 has internal pull-up
+#else
+    pinMode(PIN_JMP_DIR, INPUT_PULLUP);    // GPIO 23 has internal pull-up
+    pinMode(PIN_JMP_HM_DIR, INPUT_PULLUP); // GPIO 19 has internal pull-up
+#endif
+    delay(5);
+    bool invertMoveDir = (digitalRead(PIN_JMP_DIR) == LOW);
+    bool invertHomeDir = (digitalRead(PIN_JMP_HM_DIR) == LOW);
+    z_axis.setDirectionInvert(invertMoveDir, invertHomeDir);
 }
 
 // Saves current Z position to NVRAM only if it actually changed (prevents flash wear)
@@ -298,6 +332,7 @@ void setup() {
   initQuickButtons();
   engravingTrigger.begin();
   oled.begin();
+  applyDirectionJumpers();
   z_axis.begin(); 
 
   // Restore last known Z position from NVRAM (and sync from RS485 encoder if available)
@@ -318,6 +353,7 @@ void loop() {
   bool rotatedRight = encoderBtn.isRotatedRight();
   bool rotatedLeft  = encoderBtn.isRotatedLeft();
   float quickDelta  = readQuickButtons();
+  bool pedalClicked = readPedalClicked();
 
   // Encoder Acceleration
   int encMult = 1; 
@@ -346,9 +382,13 @@ void loop() {
       if (menuIndex < 0) menuIndex = 0;
       if (menuIndex >= MENU_ITEMS_COUNT) menuIndex = MENU_ITEMS_COUNT - 1;
       
-      { // Scope for topBar string
-        String topBar = String(lensNames[selectedLens]) + " " + String(materialHeight, 2) + "mm";
-        if (selectedColorIndex > 0) topBar += " C:" + String(colorNames[selectedColorIndex]);
+      { // Scope for topBar string: e.g. "L110 Z200.00 M12.50 C1"
+        String topBar = String(lensShortNames[selectedLens]) +
+                        " Z" + String(z_axis.getPosition(), 2) +
+                        " M" + String(materialHeight, 2);
+        if (selectedColorIndex > 0) {
+            topBar += " C" + String(colorNames[selectedColorIndex]);
+        }
         oled.showListMenu(topBar, menuItems, MENU_ITEMS_COUNT, menuIndex);
       }
       
@@ -468,10 +508,16 @@ void loop() {
 
       oled.show3DSetupMenu(engraveAutoSetupStep, engraveAutoHours, engraveAutoMinutes, engraveAutoSeconds, engraveAutoDepth);
 
-      if (btnClicked) {
-          if (engraveAutoSetupStep < 4) { 
-              engraveAutoSetupStep++; 
-          } else {
+      if (engraveAutoSetupStep < 4) {
+          if (btnClicked) {
+              engraveAutoSetupStep++;
+              if (engraveAutoSetupStep == 4) {
+                  pedalLastState = digitalRead(PIN_PEDAL_BTN); // Sync pedal state before waiting
+              }
+          }
+      } else {
+          // Step 4 ("READY!"): Pedal starts 3D Auto Engraving, Encoder exits
+          if (pedalClicked) {
               // Save timer settings
               nvram.putInt("autoHours", engraveAutoHours);
               nvram.putInt("autoMins", engraveAutoMinutes);
@@ -481,6 +527,7 @@ void loop() {
               // Start Auto Engraving
               autoTotalDurationMs = (engraveAutoHours * 3600UL + engraveAutoMinutes * 60UL + engraveAutoSeconds) * 1000UL;
               autoStartTime = millis();
+              dualMinusHoldStart = 0;
               
               autoStartZ = z_axis.getPosition();
               autoTargetZ = autoStartZ - engraveAutoDepth; 
@@ -493,6 +540,8 @@ void loop() {
               engravingTrigger.triggerStart(150);
 
               currentState = STATE_3D_AUTO_RUNNING;
+          } else if (btnClicked) {
+              currentState = STATE_3D_SELECT;
           }
       }
       break;
@@ -503,6 +552,7 @@ void loop() {
         unsigned long totalSec = autoTotalDurationMs / 1000;
 
         if (elapsed >= autoTotalDurationMs) {
+            dualMinusHoldStart = 0;
             z_axis.moveAbsolute(autoStartZ, 200); 
             saveLastZIfChanged();
             currentState = STATE_MAIN_MENU; 
@@ -514,13 +564,29 @@ void loop() {
                 z_axis.moveAbsolute(expectedZ, 100); 
             }
 
-            oled.showAutoRunScreen(z_axis.getPosition(), elapsedSec, totalSec);
+            // Hold both -10 and -100 switches for 5 seconds to abort safely
+            bool bothMinusHeld = (digitalRead(PIN_BTN_MINUS10) == LOW) && (digitalRead(PIN_BTN_MINUS100) == LOW);
+            if (bothMinusHeld) {
+                if (dualMinusHoldStart == 0) {
+                    dualMinusHoldStart = millis();
+                }
+                unsigned long heldMs = millis() - dualMinusHoldStart;
 
-            if (btnClicked) {
-                oled.showWaitScreen("ABORTED!", "Retracting Z-Axis");
-                z_axis.moveAbsolute(autoStartZ, 200); 
-                saveLastZIfChanged();
-                currentState = STATE_MAIN_MENU;
+                if (heldMs >= ABORT_HOLD_DURATION_MS) {
+                    dualMinusHoldStart = 0;
+                    oled.showWaitScreen("ABORTED!", "Retracting Z-Axis");
+                    z_axis.moveAbsolute(autoStartZ, 200); 
+                    saveLastZIfChanged();
+                    currentState = STATE_MAIN_MENU;
+                } else if (heldMs > 300) {
+                    int remAbortSec = (int)((ABORT_HOLD_DURATION_MS - heldMs + 999) / 1000);
+                    oled.showWaitScreen("HOLD -10 & -100", "Abort in " + String(remAbortSec) + "s...");
+                } else {
+                    oled.showAutoRunScreen(z_axis.getPosition(), elapsedSec, totalSec);
+                }
+            } else {
+                dualMinusHoldStart = 0;
+                oled.showAutoRunScreen(z_axis.getPosition(), elapsedSec, totalSec);
             }
         }
         break;
@@ -781,6 +847,7 @@ void loop() {
 
       if (btnClicked) {
           if (confirmSaveYes) {
+              applyDirectionJumpers();
               oled.showWaitScreen("Configuring Motor", "Writing RS485 params");
               bool ok = z_axis.configureMotor();
 
@@ -847,6 +914,7 @@ void loop() {
       oled.showWizardWelcome();
       if (btnClicked) {
           #if (ACTIVE_MOTOR == MOTOR_TYPE_RS485)
+            applyDirectionJumpers();
             oled.showWaitScreen("Configuring Motor", "Writing RS485 params");
 
             if (!z_axis.configureMotor()) {
